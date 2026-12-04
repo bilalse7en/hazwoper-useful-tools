@@ -33,6 +33,10 @@ import {
   Library,
   Cookie,
   Film,
+  Download,
+  Loader2,
+  Info,
+  X,
 } from 'lucide-react';
 import { showToast, showSuccess } from '@/lib/swal';
 import { Button } from '@/components/ui/button';
@@ -60,6 +64,7 @@ import {
 import { isValidYouTubeUrl } from '@/lib/video-shorts/source-parser';
 import { MediaHubDrawer } from './media-hub-drawer';
 import { YouTubeCookieButton } from './youtube-cookie-button';
+import { HumanVerificationGate } from './human-verification-gate';
 import {
   Select,
   SelectContent,
@@ -73,6 +78,8 @@ export function VideoInputSection({
   videoSource,
   onVideoSelected,
   onAnalyzeUrl,
+  onDownloadAndGenerate,
+  onDownloadFullVideo,
   onSelectFromMediaHub,
   onStartGeneration,
   onResetVideo,
@@ -83,6 +90,7 @@ export function VideoInputSection({
   processingStatus,
   queueStatus,
   uploadProgress = 0,
+  downloadStats = null,
   youtubeIssue,
   onClearYoutubeIssue,
 }) {
@@ -95,7 +103,10 @@ export function VideoInputSection({
   };
   const [isMediaHubOpen, setIsMediaHubOpen] = useState(false);
   const [youtubeUrl, setYoutubeUrl] = useState('');
-  const [downloadQuality, setDownloadQuality] = useState('4k'); // '4k' | '2k' | '1080p' | '720p' | 'highest'
+  const [downloadQuality, setDownloadQuality] = useState('highest'); // 'highest' | '4k' | '2k' | '1080p' | '720p' | '480p' | '360p'
+  const [urlPreview, setUrlPreview] = useState(null);
+  const [isHumanVerified, setIsHumanVerified] = useState(false);
+  const [showQualityTipOnce, setShowQualityTipOnce] = useState(false);
   const [urlError, setUrlError] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [showLyricsPanel, setShowLyricsPanel] = useState(false);
@@ -130,7 +141,67 @@ export function VideoInputSection({
 
   useEffect(() => {
     fetchCookieStatus();
+    if (typeof window !== 'undefined') {
+      const dismissed = localStorage.getItem('aut_yt_quality_tip_dismissed');
+      if (dismissed !== '1') {
+        setShowQualityTipOnce(true);
+      }
+    }
   }, []);
+
+  const dismissQualityTip = () => {
+    setShowQualityTipOnce(false);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('aut_yt_quality_tip_dismissed', '1');
+    }
+  };
+
+  // Auto-probe YouTube link for instant preview & available qualities (once human check passes)
+  useEffect(() => {
+    const trimmed = youtubeUrl.trim();
+    if (!trimmed || !isValidYouTubeUrl(trimmed) || !isHumanVerified) {
+      setUrlPreview(null);
+      return;
+    }
+
+    let cancelled = false;
+    setUrlPreview((prev) => ({ ...prev, loading: true, error: null }));
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch('/api/video-shorts/formats', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: trimmed }),
+        });
+        const data = await res.json();
+        if (cancelled) return;
+        if (res.ok && data.success) {
+          setUrlPreview({
+            loading: false,
+            videoId: data.videoId,
+            metadata: data.metadata,
+            formats: data.formats,
+            error: null,
+          });
+        } else {
+          setUrlPreview({
+            loading: false,
+            error: data.error || 'Could not inspect video link.',
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setUrlPreview({ loading: false, error: null });
+        }
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [youtubeUrl, isHumanVerified]);
 
   const handleCookieFile = async (e) => {
     const file = e.target.files?.[0];
@@ -193,7 +264,18 @@ export function VideoInputSection({
       return;
     }
 
-    onAnalyzeUrl(youtubeUrl.trim(), downloadQuality);
+    if (!isHumanVerified) {
+      setUrlError(
+        'Please complete the "Verify you are human" check above first.'
+      );
+      return;
+    }
+
+    if (onDownloadAndGenerate) {
+      onDownloadAndGenerate(youtubeUrl.trim(), downloadQuality);
+    } else {
+      onAnalyzeUrl(youtubeUrl.trim(), downloadQuality);
+    }
   };
 
   const formatSeconds = (sec) => {
@@ -405,8 +487,8 @@ export function VideoInputSection({
 
             {/* Direct YouTube Link Input */}
             <form onSubmit={handleUrlSubmit} className="space-y-3">
-              <div className="p-4 sm:p-6 rounded-2xl border border-primary/20 bg-primary/5 hover:bg-primary/10 transition-all space-y-3 shadow-inner">
-                <div className="flex items-center justify-between">
+              <div className="p-4 sm:p-6 rounded-2xl border border-primary/20 bg-primary/5 hover:bg-primary/10 transition-all space-y-3.5 shadow-inner">
+                <div className="flex items-center justify-between flex-wrap gap-2">
                   <Label className="text-sm font-bold flex items-center gap-2 text-foreground">
                     <div className="w-6 h-6 rounded-lg bg-red-500/10 text-red-500 flex items-center justify-center">
                       <Youtube className="w-3.5 h-3.5" />
@@ -417,9 +499,35 @@ export function VideoInputSection({
                     variant="outline"
                     className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
                   >
-                    4K Ultra HD Master Quality
+                    ALL USEFUL TOOLS • Highest Quality Auto-Selected
                   </Badge>
                 </div>
+
+                {/* One-Time Quality Notice for First-Time Link Users */}
+                {showQualityTipOnce && isValidYouTubeUrl(youtubeUrl) && (
+                  <div className="flex items-start sm:items-center justify-between gap-3 p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs animate-in fade-in">
+                    <div className="flex items-start sm:items-center gap-2 text-foreground">
+                      <Info className="w-4 h-4 text-sky-400 shrink-0 mt-0.5 sm:mt-0" />
+                      <span>
+                        <strong>Highest Quality</strong> is selected
+                        automatically for crisp 9:16 Shorts. Need a faster
+                        download or smaller file? Pick a lower quality (1080p,
+                        720p, 480p, 360p) below.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={dismissQualityTip}
+                      className="text-[11px] font-bold text-sky-400 hover:text-sky-300 shrink-0 px-2 py-1 rounded-lg bg-sky-500/10 cursor-pointer flex items-center gap-1"
+                    >
+                      <span>Got it</span>
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Human / Bot Verification Gate (All Useful Tools Security) */}
+                <HumanVerificationGate onVerifiedChange={setIsHumanVerified} />
 
                 <div className="flex flex-col sm:flex-row gap-2.5">
                   <Input
@@ -435,7 +543,7 @@ export function VideoInputSection({
                   />
 
                   {/* Quality Priority Dropdown */}
-                  <div className="w-full sm:w-[190px] shrink-0">
+                  <div className="w-full sm:w-[210px] shrink-0">
                     <Select
                       value={downloadQuality}
                       onValueChange={setDownloadQuality}
@@ -445,8 +553,14 @@ export function VideoInputSection({
                         <SelectValue placeholder="Target Quality" />
                       </SelectTrigger>
                       <SelectContent className="z-50 bg-popover border-border">
+                        <SelectItem
+                          value="highest"
+                          className="font-bold text-xs"
+                        >
+                          🚀 Highest Quality (Auto Best)
+                        </SelectItem>
                         <SelectItem value="4k" className="font-bold text-xs">
-                          ⚡ 4K UHD (2160p First)
+                          ⚡ 4K UHD (2160p)
                         </SelectItem>
                         <SelectItem value="2k" className="font-bold text-xs">
                           ✨ 2K QHD (1440p)
@@ -457,11 +571,11 @@ export function VideoInputSection({
                         <SelectItem value="720p" className="font-bold text-xs">
                           📱 HD (720p)
                         </SelectItem>
-                        <SelectItem
-                          value="highest"
-                          className="font-bold text-xs"
-                        >
-                          🚀 Best Available
+                        <SelectItem value="480p" className="font-bold text-xs">
+                          💾 Standard (480p)
+                        </SelectItem>
+                        <SelectItem value="360p" className="font-bold text-xs">
+                          ⚡ Fast / Compact (360p)
                         </SelectItem>
                       </SelectContent>
                     </Select>
@@ -469,17 +583,120 @@ export function VideoInputSection({
 
                   <Button
                     type="submit"
-                    disabled={isProcessing || !youtubeUrl.trim()}
+                    disabled={
+                      isProcessing || !youtubeUrl.trim() || !isHumanVerified
+                    }
                     className="h-12 px-6 rounded-xl font-bold cursor-pointer shrink-0 bg-gradient-to-r from-amber-500 via-primary to-primary text-white hover:opacity-95 shadow-lg shadow-primary/25 transition-all"
                   >
                     <Sparkles className="w-4 h-4 mr-2" />
                     <span>
                       {settings.contentType === 'gaming-gta'
-                        ? '⚡ Ingest 4K Gaming Video'
-                        : '⚡ Ingest 4K Video'}
+                        ? '⚡ Generate Gaming Shorts'
+                        : '⚡ Download & Generate Shorts'}
                     </span>
                   </Button>
                 </div>
+
+                {/* Instant Video Preview & Quality Picker Card (All Useful Tools Downloader) */}
+                {isValidYouTubeUrl(youtubeUrl) && urlPreview && (
+                  <div className="p-3.5 rounded-2xl border border-border/70 bg-background/80 backdrop-blur-sm space-y-3 animate-in fade-in">
+                    {urlPreview.loading ? (
+                      <div className="flex items-center gap-2.5 text-xs text-muted-foreground py-1">
+                        <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                        <span>
+                          All Useful Tools is scanning available video streams
+                          &amp; qualities...
+                        </span>
+                      </div>
+                    ) : urlPreview.metadata ? (
+                      <div className="space-y-3">
+                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            {urlPreview.metadata.thumbnailUrl && (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={urlPreview.metadata.thumbnailUrl}
+                                alt={urlPreview.metadata.title}
+                                className="w-20 h-12 rounded-lg object-cover border border-border shrink-0"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-foreground truncate max-w-md">
+                                {urlPreview.metadata.title}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground flex items-center gap-2 mt-0.5">
+                                {urlPreview.metadata.author && (
+                                  <span>{urlPreview.metadata.author}</span>
+                                )}
+                                {urlPreview.metadata.duration && (
+                                  <span>
+                                    •{' '}
+                                    {formatSeconds(
+                                      urlPreview.metadata.duration
+                                    )}
+                                  </span>
+                                )}
+                                {urlPreview.formats?.maxResolution && (
+                                  <Badge
+                                    variant="outline"
+                                    className="text-[9px] font-mono text-emerald-500 border-emerald-500/30"
+                                  >
+                                    Max {urlPreview.formats.maxResolution}
+                                  </Badge>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={isProcessing}
+                            onClick={() =>
+                              onAnalyzeUrl(youtubeUrl.trim(), downloadQuality)
+                            }
+                            className="h-8 rounded-xl text-xs font-bold gap-1.5 border-primary/30 text-primary hover:bg-primary/10 shrink-0 cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Save to Library Only</span>
+                          </Button>
+                        </div>
+
+                        {/* Available Quality Pills */}
+                        {urlPreview.formats?.tiers &&
+                          urlPreview.formats.tiers.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border/50">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mr-1">
+                                Select Quality:
+                              </span>
+                              {urlPreview.formats.tiers.map((tier) => (
+                                <button
+                                  key={tier.id}
+                                  type="button"
+                                  disabled={isProcessing}
+                                  onClick={() => setDownloadQuality(tier.id)}
+                                  className={cn(
+                                    'px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer flex items-center gap-1',
+                                    downloadQuality === tier.id
+                                      ? 'bg-primary text-primary-foreground border-primary shadow-xs'
+                                      : 'bg-card hover:bg-muted border-border/70 text-foreground'
+                                  )}
+                                >
+                                  <span>{tier.label}</span>
+                                  {tier.sizeLabel && (
+                                    <span className="opacity-75 font-mono text-[10px]">
+                                      ({tier.sizeLabel})
+                                    </span>
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                      </div>
+                    ) : null}
+                  </div>
+                )}
 
                 {urlError && (
                   <div className="flex items-center gap-2 text-xs text-destructive font-medium mt-1">
@@ -617,27 +834,41 @@ export function VideoInputSection({
             </div>
           </div>
 
-          {/* ALL USEFUL TOOLS Generation Progress */}
+          {/* ALL USEFUL TOOLS Live Download & Generation Progress */}
           {isProcessing && (
             <div className="p-6 rounded-3xl border border-primary/30 bg-primary/5 space-y-5 animate-in fade-in">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-                    <Wand2 className="w-4 h-4 animate-spin" />
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                    {queueStatus === 'ingesting' ? (
+                      <Download className="w-4 h-4 animate-bounce" />
+                    ) : (
+                      <Wand2 className="w-4 h-4 animate-spin" />
+                    )}
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <h4 className="text-sm font-bold text-foreground">
-                      ALL USEFUL TOOLS AI Shorts Engine Active
+                      {queueStatus === 'ingesting'
+                        ? 'ALL USEFUL TOOLS • Downloading to Video-to-Shorts Library'
+                        : 'ALL USEFUL TOOLS AI Shorts Engine Active'}
                     </h4>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs text-muted-foreground truncate">
                       {processingStatus ||
-                        'Generating viral shorts from recitation audio...'}
+                        'Downloading & preparing your video...'}
                     </p>
                   </div>
                 </div>
-                <span className="font-mono text-primary font-black text-base">
-                  {Math.round(uploadProgress || 0)}%
-                </span>
+                <div className="text-right shrink-0">
+                  <span className="font-mono text-primary font-black text-base">
+                    {Math.round(uploadProgress || 0)}%
+                  </span>
+                  {downloadStats?.speed && (
+                    <div className="text-[10px] font-mono text-muted-foreground">
+                      {downloadStats.speed}
+                      {downloadStats.eta ? ` • ETA ${downloadStats.eta}` : ''}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Dynamic 3-Phase Stepper */}
@@ -645,57 +876,57 @@ export function VideoInputSection({
                 <div
                   className={cn(
                     'p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-all',
-                    uploadProgress >= 5 && uploadProgress < 40
+                    queueStatus === 'ingesting' && uploadProgress < 80
                       ? 'border-primary bg-primary/10 text-foreground'
-                      : uploadProgress >= 40
+                      : uploadProgress >= 80 || queueStatus === 'generating'
                         ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
                         : 'border-border/50 text-muted-foreground opacity-60'
                   )}
                 >
-                  {uploadProgress >= 40 ? (
+                  {uploadProgress >= 80 || queueStatus === 'generating' ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
                   ) : (
                     <div className="w-4 h-4 rounded-full border-2 border-primary border-t-transparent animate-spin shrink-0" />
                   )}
-                  <span>1. Ingest 1080p Stream</span>
+                  <span>1. Download YouTube Video</span>
                 </div>
 
                 <div
                   className={cn(
                     'p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-all',
-                    uploadProgress >= 40 && uploadProgress < 75
+                    queueStatus === 'ingesting' && uploadProgress >= 80
                       ? 'border-primary bg-primary/10 text-foreground'
-                      : uploadProgress >= 75
+                      : queueStatus === 'generating'
                         ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
                         : 'border-border/50 text-muted-foreground opacity-60'
                   )}
                 >
-                  {uploadProgress >= 75 ? (
+                  {queueStatus === 'generating' ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                  ) : uploadProgress >= 40 ? (
+                  ) : queueStatus === 'ingesting' && uploadProgress >= 80 ? (
                     <div className="w-4 h-4 rounded-full border-2 border-primary border-t-transparent animate-spin shrink-0" />
                   ) : (
                     <Clock className="w-4 h-4 shrink-0" />
                   )}
-                  <span>2. Transcribe &amp; Sync Words</span>
+                  <span>2. Save to Shorts Library</span>
                 </div>
 
                 <div
                   className={cn(
                     'p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-all',
-                    uploadProgress >= 75
+                    queueStatus === 'generating'
                       ? 'border-primary bg-primary/10 text-foreground'
                       : 'border-border/50 text-muted-foreground opacity-60'
                   )}
                 >
-                  {uploadProgress >= 100 ? (
+                  {queueStatus === 'generating' && uploadProgress >= 100 ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                  ) : uploadProgress >= 75 ? (
+                  ) : queueStatus === 'generating' ? (
                     <div className="w-4 h-4 rounded-full border-2 border-primary border-t-transparent animate-spin shrink-0" />
                   ) : (
                     <Clock className="w-4 h-4 shrink-0" />
                   )}
-                  <span>3. Elastic Verse Clipping</span>
+                  <span>3. Generate AI Shorts</span>
                 </div>
               </div>
 
@@ -795,17 +1026,31 @@ export function VideoInputSection({
               </div>
             </div>
 
-            {/* Change video button */}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onResetVideo}
-              disabled={isProcessing}
-              className="rounded-xl shrink-0 font-bold cursor-pointer text-xs flex items-center gap-1.5"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Change Video</span>
-            </Button>
+            {/* Action buttons: Download MP4 & Change video */}
+            <div className="flex items-center gap-2 shrink-0">
+              {onDownloadFullVideo && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onDownloadFullVideo}
+                  className="rounded-xl shrink-0 font-bold cursor-pointer text-xs flex items-center gap-1.5 border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/10"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download MP4</span>
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onResetVideo}
+                disabled={isProcessing}
+                className="rounded-xl shrink-0 font-bold cursor-pointer text-xs flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Change Video</span>
+              </Button>
+            </div>
           </Card>
 
           {/* STEP 2: CONFIGURE & GENERATE SHORTS (Clean, Compact, Responsive) */}

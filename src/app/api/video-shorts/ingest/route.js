@@ -13,6 +13,7 @@ import {
   scheduleQueueTick,
 } from '@/lib/video-shorts/ingestion-queue-service';
 import { getJob, loadAllJobs } from '@/lib/video-shorts/job-queue-service';
+import { isHumanVerifiedRequest } from '@/lib/video-shorts/human-verification';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -92,9 +93,20 @@ export async function POST(request) {
     // ========================================================================
     // B. Handle YouTube Ingestion (Asynchronous Queue Architecture)
     // ========================================================================
+    if (!isHumanVerifiedRequest(request)) {
+      return NextResponse.json(
+        {
+          error:
+            'Please complete the All Useful Tools human verification check first.',
+          code: 'HUMAN_VERIFICATION_REQUIRED',
+        },
+        { status: 403 }
+      );
+    }
+
     const body = await request.json();
     const url = body.url || body.youtubeUrl;
-    const preferredQuality = body.preferredQuality || body.quality || '4k';
+    const preferredQuality = body.preferredQuality || body.quality || 'highest';
     const forceRefresh = Boolean(body.forceRefresh);
 
     if (!url) {
@@ -229,6 +241,7 @@ export async function GET(request) {
       status: job.status,
       stage: job.stage,
       progress: job.progress,
+      downloadStats: job.downloadStats || null,
       mediaItem: job.mediaItem,
       metadata: job.metadata,
       error: job.error,

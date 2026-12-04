@@ -193,7 +193,7 @@ export async function findCompletedMedia(videoId, forceRefresh = false) {
 export function createIngestionJob({
   url,
   videoId,
-  preferredQuality = '4k',
+  preferredQuality = 'highest',
   forceRefresh = false,
   userId = null,
 }) {
@@ -440,12 +440,21 @@ async function processIngestionJob(job) {
     // ------------------------------------------------------------------------
     updateIngestionJob(jobId, {
       status: 'downloading',
-      stage: `Downloading ${preferredQuality.toUpperCase()} stream via yt-dlp (30%)...`,
-      progress: 30,
+      stage: `Downloading ${preferredQuality === 'highest' ? 'Highest Quality' : preferredQuality.toUpperCase()} stream into Video-to-Shorts Library (20%)...`,
+      progress: 20,
+      downloadStats: {
+        phase: 'downloading',
+        percent: 0,
+        totalSize: null,
+        speed: null,
+        eta: null,
+      },
     });
 
     const downloadStartTime = Date.now();
     let dlResult = null;
+    let lastProgressUpdateAt = 0;
+    let lastLoggedPercent = -1;
 
     try {
       dlResult = await downloadYouTubeVideo({
@@ -454,6 +463,50 @@ async function processIngestionJob(job) {
         subtitleDir: tempDir,
         targetQuality: preferredQuality,
         timeoutMs: 180000,
+        onProgress: (stats) => {
+          const nowMs = Date.now();
+          const rawPct = Number(stats.percent || 0);
+          const phaseChanged = stats.phase === 'merging';
+          if (
+            !phaseChanged &&
+            nowMs - lastProgressUpdateAt < 600 &&
+            Math.abs(rawPct - lastLoggedPercent) < 2
+          ) {
+            return;
+          }
+          lastProgressUpdateAt = nowMs;
+          lastLoggedPercent = rawPct;
+
+          if (stats.phase === 'merging') {
+            updateIngestionJob(jobId, {
+              status: 'downloading',
+              progress: 75,
+              stage: 'Merging high-definition video & audio streams (75%)...',
+              downloadStats: stats,
+            });
+            return;
+          }
+
+          // Map download 0-100% smoothly into job progress 20-74%
+          const mappedProgress = Math.min(
+            74,
+            Math.max(20, Math.round(20 + (rawPct / 100) * 54))
+          );
+          const sizePart = stats.totalSize ? ` of ${stats.totalSize}` : '';
+          const speedPart = stats.speed ? ` at ${stats.speed}` : '';
+          const etaPart = stats.eta ? ` • ETA ${stats.eta}` : '';
+          const qualityLabel =
+            preferredQuality === 'highest'
+              ? 'Highest Quality'
+              : preferredQuality.toUpperCase();
+
+          updateIngestionJob(jobId, {
+            status: 'downloading',
+            progress: mappedProgress,
+            stage: `Downloading ${qualityLabel}: ${rawPct.toFixed(0)}%${sizePart}${speedPart}${etaPart}`,
+            downloadStats: stats,
+          });
+        },
       });
 
       console.log(

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Clock,
   History,
@@ -60,7 +60,9 @@ export function AIVideoShorts() {
   // Real-time Queue & Task Status
   const [queueStatus, setQueueStatus] = useState('idle'); // 'idle' | 'ingesting' | 'asset-saved' | 'generating'
   const [uploadProgress, setUploadProgress] = useState(0); // 0 to 100 percentage
+  const [downloadStats, setDownloadStats] = useState(null); // { percent, totalSize, speed, eta, phase }
   const [downloadQueue, setDownloadQueue] = useState([]); // 4K Short Download Queue (Bottom-Right)
+  const autoGenerateRef = useRef(false);
 
   // Live Stopwatch, Elapsed & Estimated Remaining Time
   const [generationStartTime, setGenerationStartTime] = useState(null);
@@ -377,129 +379,147 @@ export function AIVideoShorts() {
   );
 
   // Poll background ingestion job until video is verified in Media Hub
-  const pollIngestionJob = useCallback(async (jobId, fallbackUrl = '') => {
-    setIsProcessing(true);
-    setQueueStatus('ingesting');
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('active_ingest_job_id', jobId);
-    }
-
-    const interval = setInterval(async () => {
-      try {
-        const res = await fetch(
-          `/api/video-shorts/ingest?jobId=${encodeURIComponent(jobId)}`
-        );
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!data.success) return;
-
-        const job = data.job || data;
-        setUploadProgress(job.progress || 10);
-        setProcessingStatus(
-          job.stage || `Processing YouTube stream (${job.progress || 10}%)...`
-        );
-
-        if (job.status === 'completed' && job.mediaItem) {
-          clearInterval(interval);
-          if (typeof window !== 'undefined') {
-            localStorage.removeItem('active_ingest_job_id');
-          }
-          setIsProcessing(false);
-          setQueueStatus('asset-saved');
-          setUploadProgress(100);
-
-          const item = job.mediaItem;
-          const metadata = job.metadata || {};
-          const downloadUrl =
-            item.videoUrl || item.downloadUrl || item.download_url;
-          const resParts = (
-            item.resolution ||
-            metadata.resolution ||
-            '3840x2160'
-          ).split('x');
-          const resolvedWidth = parseInt(resParts[0], 10) || 3840;
-          const resolvedHeight = parseInt(resParts[1], 10) || 2160;
-
-          const sourceInfo = {
-            id: item.id,
-            mediaId: item.id,
-            sourceType: 'media_hub',
-            title:
-              item.fileName ||
-              item.file_name ||
-              metadata.title ||
-              'YouTube Video',
-            fileName: item.fileName || item.file_name,
-            url: downloadUrl,
-            videoUrl: downloadUrl,
-            downloadUrl: downloadUrl,
-            localPath: item.localPath || item.local_path || null,
-            blobUrl: downloadUrl,
-            thumbnailUrl:
-              item.previewUrl || item.preview_url || metadata.thumbnailUrl,
-            thumbnailMaxRes:
-              item.previewUrl || item.preview_url || metadata.thumbnailMaxRes,
-            duration: item.duration || metadata.duration || 60,
-            resolution: item.resolution || metadata.resolution || '3840x2160',
-            qualityTier:
-              metadata.qualityTier ||
-              (resolvedHeight >= 2160
-                ? '4K Ultra HD (2160p)'
-                : resolvedHeight >= 1440
-                  ? '2K Quad HD (1440p)'
-                  : 'Full HD (1080p)'),
-            width: resolvedWidth,
-            height: resolvedHeight,
-            fps: item.fps || 60,
-            transcript: item.transcript || null,
-            captions: item.captions || null,
-          };
-
-          setVideoSource(sourceInfo);
-          showSuccess(
-            `Video Ingested: ${sourceInfo.qualityTier} (${sourceInfo.resolution})`,
-            `Verified master video downloaded and preserved in Media Hub.`
-          );
-        } else if (job.status === 'failed') {
-          clearInterval(interval);
-          if (typeof window !== 'undefined') {
-            localStorage.removeItem('active_ingest_job_id');
-          }
-          setIsProcessing(false);
-          setQueueStatus('idle');
-          setUploadProgress(0);
-
-          const errorText = job.error || 'Failed to ingest YouTube video.';
-          const isBotCheck =
-            job.errorType === 'BOT_DETECTION' ||
-            job.errorType === 'RATE_LIMITED' ||
-            errorText.toLowerCase().includes('bot') ||
-            errorText.toLowerCase().includes('sign in') ||
-            errorText.toLowerCase().includes('cookie') ||
-            errorText.toLowerCase().includes('403');
-
-          setYoutubeIssue({
-            url: job.url || fallbackUrl,
-            videoId: job.videoId || null,
-            title: job.metadata?.title || 'YouTube Video',
-            author: job.metadata?.author || '',
-            error: errorText,
-            errorType:
-              job.errorType ||
-              (isBotCheck ? 'BOT_DETECTION' : 'DOWNLOAD_FAILED'),
-            isBotCheck,
-            suggestedAction: 'upload_direct',
-          });
-
-          showToast(errorText, isBotCheck ? 'warning' : 'error');
-        }
-      } catch (pollErr) {
-        console.warn('[IngestionPolling] Notice:', pollErr.message);
+  const pollIngestionJob = useCallback(
+    async (jobId, fallbackUrl = '', shouldAutoGenerate = false) => {
+      setIsProcessing(true);
+      setQueueStatus('ingesting');
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('active_ingest_job_id', jobId);
       }
-    }, 1500);
 
-    return () => clearInterval(interval);
-  }, []);
+      const interval = setInterval(async () => {
+        try {
+          const res = await fetch(
+            `/api/video-shorts/ingest?jobId=${encodeURIComponent(jobId)}`
+          );
+          if (!res.ok) return;
+          const data = await res.json();
+          if (!data.success) return;
+
+          const job = data.job || data;
+          setUploadProgress(job.progress || 10);
+          setDownloadStats(job.downloadStats || data.downloadStats || null);
+          setProcessingStatus(
+            job.stage || `Downloading video (${job.progress || 10}%)...`
+          );
+
+          if (job.status === 'completed' && job.mediaItem) {
+            clearInterval(interval);
+            if (typeof window !== 'undefined') {
+              localStorage.removeItem('active_ingest_job_id');
+            }
+            setDownloadStats(null);
+            setUploadProgress(100);
+
+            const item = job.mediaItem;
+            const metadata = job.metadata || {};
+            const downloadUrl =
+              item.videoUrl || item.downloadUrl || item.download_url;
+            const resParts = (
+              item.resolution ||
+              metadata.resolution ||
+              '3840x2160'
+            ).split('x');
+            const resolvedWidth = parseInt(resParts[0], 10) || 3840;
+            const resolvedHeight = parseInt(resParts[1], 10) || 2160;
+
+            const sourceInfo = {
+              id: item.id,
+              mediaId: item.id,
+              sourceType: 'media_hub',
+              title:
+                item.fileName ||
+                item.file_name ||
+                metadata.title ||
+                'YouTube Video',
+              fileName: item.fileName || item.file_name,
+              url: downloadUrl,
+              videoUrl: downloadUrl,
+              downloadUrl: downloadUrl,
+              localPath: item.localPath || item.local_path || null,
+              blobUrl: downloadUrl,
+              thumbnailUrl:
+                item.previewUrl || item.preview_url || metadata.thumbnailUrl,
+              thumbnailMaxRes:
+                item.previewUrl || item.preview_url || metadata.thumbnailMaxRes,
+              duration: item.duration || metadata.duration || 60,
+              resolution: item.resolution || metadata.resolution || '3840x2160',
+              qualityTier:
+                metadata.qualityTier ||
+                (resolvedHeight >= 2160
+                  ? '4K Ultra HD (2160p)'
+                  : resolvedHeight >= 1440
+                    ? '2K Quad HD (1440p)'
+                    : 'Full HD (1080p)'),
+              width: resolvedWidth,
+              height: resolvedHeight,
+              fps: item.fps || 60,
+              transcript: item.transcript || null,
+              captions: item.captions || null,
+            };
+
+            setVideoSource(sourceInfo);
+
+            if (shouldAutoGenerate || autoGenerateRef.current) {
+              autoGenerateRef.current = false;
+              showToast(
+                `Saved to All Useful Tools Library (${sourceInfo.qualityTier})! Generating Shorts...`,
+                'success'
+              );
+              handleStartGeneration(sourceInfo);
+            } else {
+              setIsProcessing(false);
+              setQueueStatus('asset-saved');
+              showSuccess(
+                `Downloaded: ${sourceInfo.qualityTier} (${sourceInfo.resolution})`,
+                `Saved in your All Useful Tools Video-to-Shorts Library.`
+              );
+            }
+          } else if (job.status === 'failed') {
+            clearInterval(interval);
+            autoGenerateRef.current = false;
+            if (typeof window !== 'undefined') {
+              localStorage.removeItem('active_ingest_job_id');
+            }
+            setIsProcessing(false);
+            setQueueStatus('idle');
+            setUploadProgress(0);
+            setDownloadStats(null);
+
+            const errorText = job.error || 'Failed to ingest YouTube video.';
+            const isBotCheck =
+              job.errorType === 'BOT_DETECTION' ||
+              job.errorType === 'RATE_LIMITED' ||
+              errorText.toLowerCase().includes('bot') ||
+              errorText.toLowerCase().includes('sign in') ||
+              errorText.toLowerCase().includes('cookie') ||
+              errorText.toLowerCase().includes('403');
+
+            setYoutubeIssue({
+              url: job.url || fallbackUrl,
+              videoId: job.videoId || null,
+              title: job.metadata?.title || 'YouTube Video',
+              author: job.metadata?.author || '',
+              error: errorText,
+              errorType:
+                job.errorType ||
+                (isBotCheck ? 'BOT_DETECTION' : 'DOWNLOAD_FAILED'),
+              isBotCheck,
+              suggestedAction: 'upload_direct',
+            });
+
+            showToast(errorText, isBotCheck ? 'warning' : 'error');
+          }
+        } catch (pollErr) {
+          console.warn('[IngestionPolling] Notice:', pollErr.message);
+        }
+      }, 1200);
+
+      return () => clearInterval(interval);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
 
   // Resume active job if page reloaded during generation or ingestion
   useEffect(() => {
@@ -858,11 +878,14 @@ export function AIVideoShorts() {
   // Handle YouTube URL submission (Step 1 -> Step 2) with asynchronous queue architecture
   const handleYouTubeUrl = async (
     url,
-    preferredQuality = '4k',
-    forceRefresh = false
+    preferredQuality = 'highest',
+    forceRefresh = false,
+    autoGenerate = false
   ) => {
     setYoutubeIssue(null);
     setSavedSession(null);
+    setDownloadStats(null);
+    autoGenerateRef.current = autoGenerate;
     setSettings((prev) => ({ ...prev, referenceLyrics: '' }));
     if (typeof window !== 'undefined') {
       localStorage.removeItem('active_shorts_job_id');
@@ -870,9 +893,9 @@ export function AIVideoShorts() {
     }
     setIsProcessing(true);
     setQueueStatus('ingesting');
-    setUploadProgress(10);
+    setUploadProgress(5);
     setProcessingStatus(
-      `Connecting to YouTube and enqueuing ${preferredQuality.toUpperCase()} master stream...`
+      `Connecting to YouTube (${preferredQuality === 'highest' ? 'Highest Quality' : preferredQuality.toUpperCase()}) & saving to Video-to-Shorts Library...`
     );
 
     try {
@@ -941,30 +964,41 @@ export function AIVideoShorts() {
 
         setUploadProgress(100);
         setVideoSource(sourceInfo);
-        setQueueStatus('asset-saved');
-        setIsProcessing(false);
-        setProcessingStatus('');
-        showSuccess(
-          `Video Loaded from Media Hub (${sourceInfo.qualityTier})`,
-          `Verified master video loaded instantly.`
-        );
+
+        if (autoGenerate) {
+          autoGenerateRef.current = false;
+          showToast(
+            `Found in All Useful Tools Library (${sourceInfo.qualityTier})! Starting AI Shorts...`,
+            'success'
+          );
+          handleStartGeneration(sourceInfo);
+        } else {
+          setQueueStatus('asset-saved');
+          setIsProcessing(false);
+          setProcessingStatus('');
+          showSuccess(
+            `Video Loaded from All Useful Tools Library (${sourceInfo.qualityTier})`,
+            `Verified master video loaded instantly.`
+          );
+        }
         return;
       }
 
       // Case B: Asynchronous Job Enqueued (HTTP 202 Accepted)
       if (data.jobId) {
-        setUploadProgress(15);
+        setUploadProgress(10);
         setProcessingStatus(
-          data.stage ||
-            'Download job enqueued. Initializing background stream...'
+          data.stage || 'Starting download into Video-to-Shorts Library...'
         );
-        pollIngestionJob(data.jobId, url);
+        pollIngestionJob(data.jobId, url, autoGenerate);
         return;
       }
 
       throw new Error(data.error || 'Invalid response from ingestion service.');
     } catch (err) {
+      autoGenerateRef.current = false;
       setUploadProgress(0);
+      setDownloadStats(null);
       setIsProcessing(false);
       setProcessingStatus('');
       setQueueStatus('idle');
@@ -1688,6 +1722,10 @@ export function AIVideoShorts() {
           videoSource={videoSource}
           onVideoSelected={handleLocalVideo}
           onAnalyzeUrl={handleYouTubeUrl}
+          onDownloadAndGenerate={(url, quality) =>
+            handleYouTubeUrl(url, quality, false, true)
+          }
+          onDownloadFullVideo={handleDownloadFullVideo}
           onSelectFromMediaHub={handleSelectFromMediaHub}
           onStartGeneration={handleStartGeneration}
           onResetVideo={handleResetVideo}
@@ -1698,6 +1736,7 @@ export function AIVideoShorts() {
           processingStatus={processingStatus}
           queueStatus={queueStatus}
           uploadProgress={uploadProgress}
+          downloadStats={downloadStats}
           youtubeIssue={youtubeIssue}
           onClearYoutubeIssue={() => setYoutubeIssue(null)}
         />

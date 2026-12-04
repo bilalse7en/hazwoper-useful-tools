@@ -442,20 +442,69 @@ export function categorizeDownloadError(rawError) {
 }
 
 /**
- * Spawns a single execution of yt-dlp with timeout and process cleanup
+ * Spawns a single execution of yt-dlp with timeout, real-time progress parsing, and process cleanup
  */
-function runYtDlpProcess(ytDlpPath, args, targetPath, timeoutMs) {
+function runYtDlpProcess(
+  ytDlpPath,
+  args,
+  targetPath,
+  timeoutMs,
+  onProgress = null
+) {
   return new Promise((resolve, reject) => {
     const proc = spawn(ytDlpPath, args, { timeout: timeoutMs });
     let stderr = '';
     let stdout = '';
+    let lineBuffer = '';
+
+    const handleProgressChunk = (chunkStr) => {
+      if (typeof onProgress !== 'function') return;
+      lineBuffer += chunkStr;
+      const lines = lineBuffer.split(/\r?\n|\r/);
+      lineBuffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+
+        // Match: [download]  45.2% of ~120.50MiB at  4.50MiB/s ETA 00:15
+        const dlMatch = trimmed.match(
+          /\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+~?(\S+)(?:\s+at\s+(\S+))?(?:\s+ETA\s+(\S+))?/i
+        );
+        if (dlMatch) {
+          const percent = Math.min(100, Math.max(0, parseFloat(dlMatch[1])));
+          onProgress({
+            phase: 'downloading',
+            percent,
+            totalSize: dlMatch[2] || null,
+            speed: dlMatch[3] || null,
+            eta: dlMatch[4] || null,
+          });
+          continue;
+        }
+
+        if (/\[Merger\]|Merging formats/i.test(trimmed)) {
+          onProgress({
+            phase: 'merging',
+            percent: 100,
+            totalSize: null,
+            speed: null,
+            eta: null,
+          });
+        }
+      }
+    };
 
     proc.stdout.on('data', (d) => {
-      stdout += d.toString();
+      const str = d.toString();
+      stdout += str;
+      handleProgressChunk(str);
     });
 
     proc.stderr.on('data', (d) => {
-      stderr += d.toString();
+      const str = d.toString();
+      stderr += str;
+      handleProgressChunk(str);
     });
 
     // Hard timeout safety net
@@ -506,8 +555,9 @@ export async function downloadYouTubeVideo({
   targetPath,
   subtitleDir = null,
   timeoutMs = 180000,
-  targetQuality = '4k',
+  targetQuality = 'highest',
   allowCookies = true,
+  onProgress = null,
 }) {
   if (!isValidYouTubeUrl(url)) {
     throw new Error(
@@ -553,7 +603,7 @@ export async function downloadYouTubeVideo({
       const cookiesFile = allowCookies ? getAvailableCookiesFile() : null;
       const browserCookie = getBrowserCookiesConfig();
 
-      // Configure Quality Priority: 4K (2160p) > 2K (1440p) > Full HD (1080p) > HD (720p) > best available
+      // Configure Quality Priority: Highest Available (4K/2K/1080p+) or specific lower quality
       let formatSpec;
       let formatSort;
 
@@ -569,11 +619,22 @@ export async function downloadYouTubeVideo({
         formatSpec =
           'bestvideo[height<=720]+bestaudio/bestvideo+bestaudio/best';
         formatSort = 'res:720,fps:60,br';
-      } else {
-        // Priority 1: 4K (2160p) > 2K (1440p) > 1080p FHD > 720p HD > best available
+      } else if (targetQuality === '480p') {
+        formatSpec =
+          'bestvideo[height<=480]+bestaudio/bestvideo+bestaudio/best';
+        formatSort = 'res:480,fps:30,br';
+      } else if (targetQuality === '360p') {
+        formatSpec =
+          'bestvideo[height<=360]+bestaudio/bestvideo+bestaudio/best';
+        formatSort = 'res:360,fps:30,br';
+      } else if (targetQuality === '4k' || targetQuality === '2160p') {
         formatSpec =
           'bestvideo[height<=2160]+bestaudio/bestvideo[height<=1440]+bestaudio/bestvideo[height<=1080]+bestaudio/bestvideo+bestaudio/best';
         formatSort = 'res:2160,fps:60,br,hdr:12';
+      } else {
+        // 'highest': True highest available resolution (4K/8K/2K/1080p+) + best audio
+        formatSpec = 'bestvideo+bestaudio/best';
+        formatSort = 'res,fps:60,br,hdr:12';
       }
 
       // Base arguments: Native VisionOS / Samsung player clients avoid SABR limits and PO-tokens,
@@ -590,6 +651,8 @@ export async function downloadYouTubeVideo({
         'mp4',
         '--no-playlist',
         '--no-warnings',
+        '--newline',
+        '--progress',
         '--max-filesize',
         '4000M',
       ];
@@ -612,7 +675,8 @@ export async function downloadYouTubeVideo({
           ytDlpPath,
           baseArgs,
           resolvedTargetPath,
-          timeoutMs
+          timeoutMs,
+          onProgress
         );
       } catch (cleanErr) {
         lastError = cleanErr;
@@ -629,7 +693,8 @@ export async function downloadYouTubeVideo({
               ytDlpPath,
               argsWithCookies,
               resolvedTargetPath,
-              timeoutMs
+              timeoutMs,
+              onProgress
             );
             lastError = null; // Succeeded with cookies
           } catch (cookieErr) {
@@ -650,7 +715,8 @@ export async function downloadYouTubeVideo({
               ytDlpPath,
               argsWithBrowser,
               resolvedTargetPath,
-              timeoutMs
+              timeoutMs,
+              onProgress
             );
             lastError = null; // Succeeded with browser cookies
           } catch (browserErr) {
@@ -784,6 +850,7 @@ export async function getYouTubeAvailableFormats(url) {
 
   try {
     const { ytDlpPath, nodePath } = await ensureYtDlpBinary();
+    const cookiesFile = getAvailableCookiesFile();
     const args = [
       '--dump-json',
       '--simulate',
@@ -792,6 +859,9 @@ export async function getYouTubeAvailableFormats(url) {
     ];
     if (nodePath) {
       args.push('--js-runtimes', `node:${nodePath}`);
+    }
+    if (cookiesFile) {
+      args.push('--cookies', cookiesFile);
     }
     args.push(url);
 
@@ -821,28 +891,107 @@ export async function getYouTubeAvailableFormats(url) {
           .filter((h) => typeof h === 'number' && h > 0)
       );
 
-      const tiers = [];
-      if ([...heights].some((h) => h >= 2160)) {
-        tiers.push({ id: '4k', label: '4K Ultra HD (2160p)', height: 2160 });
-      }
-      if ([...heights].some((h) => h >= 1440 && h < 2160)) {
-        tiers.push({ id: '2k', label: '2K Quad HD (1440p)', height: 1440 });
-      }
-      if ([...heights].some((h) => h >= 1080 && h < 1440)) {
-        tiers.push({ id: '1080p', label: 'Full HD (1080p)', height: 1080 });
-      }
-      if ([...heights].some((h) => h >= 720 && h < 1080)) {
-        tiers.push({ id: '720p', label: 'HD (720p)', height: 720 });
-      }
-      if (tiers.length === 0) {
-        tiers.push({ id: 'highest', label: 'Best Available', height: 1080 });
-      }
+      const formatSize = (bytes) => {
+        if (!bytes || typeof bytes !== 'number') return null;
+        const mb = bytes / (1024 * 1024);
+        if (mb >= 1024) return `~${(mb / 1024).toFixed(1)} GB`;
+        return `~${Math.max(1, Math.round(mb))} MB`;
+      };
+
+      const findSizeForHeight = (minH, maxH) => {
+        const vid = formats
+          .filter(
+            (f) => f.height >= minH && f.height <= maxH && f.vcodec !== 'none'
+          )
+          .sort(
+            (a, b) =>
+              (b.filesize || b.filesize_approx || 0) -
+              (a.filesize || a.filesize_approx || 0)
+          )[0];
+        const aud = formats
+          .filter((f) => f.vcodec === 'none' && f.acodec !== 'none')
+          .sort(
+            (a, b) =>
+              (b.filesize || b.filesize_approx || 0) -
+              (a.filesize || a.filesize_approx || 0)
+          )[0];
+        const total =
+          (vid?.filesize || vid?.filesize_approx || 0) +
+          (aud?.filesize || aud?.filesize_approx || 0);
+        return formatSize(total);
+      };
 
       const maxHeight = Math.max(...heights, 1080);
       const maxFormat = formats.find((f) => f.height === maxHeight);
       const maxRes = maxFormat
         ? `${maxFormat.width || Math.round((maxHeight * 16) / 9)}x${maxHeight}`
         : `${Math.round((maxHeight * 16) / 9)}x${maxHeight}`;
+
+      const tiers = [
+        {
+          id: 'highest',
+          label: `Highest Quality (${maxHeight >= 2160 ? '4K UHD' : maxHeight >= 1440 ? '2K QHD' : `${maxHeight}p`})`,
+          height: maxHeight,
+          ext: 'MP4',
+          sizeLabel: findSizeForHeight(maxHeight, maxHeight + 100),
+          isDefault: true,
+        },
+      ];
+
+      if ([...heights].some((h) => h >= 2160)) {
+        tiers.push({
+          id: '4k',
+          label: '4K Ultra HD (2160p)',
+          height: 2160,
+          ext: 'MP4',
+          sizeLabel: findSizeForHeight(2160, 2200),
+        });
+      }
+      if ([...heights].some((h) => h >= 1440 && h < 2160)) {
+        tiers.push({
+          id: '2k',
+          label: '2K Quad HD (1440p)',
+          height: 1440,
+          ext: 'MP4',
+          sizeLabel: findSizeForHeight(1440, 2159),
+        });
+      }
+      if ([...heights].some((h) => h >= 1080)) {
+        tiers.push({
+          id: '1080p',
+          label: 'Full HD (1080p)',
+          height: 1080,
+          ext: 'MP4',
+          sizeLabel: findSizeForHeight(1080, 1439),
+        });
+      }
+      if ([...heights].some((h) => h >= 720)) {
+        tiers.push({
+          id: '720p',
+          label: 'HD (720p)',
+          height: 720,
+          ext: 'MP4',
+          sizeLabel: findSizeForHeight(720, 1079),
+        });
+      }
+      if ([...heights].some((h) => h >= 480)) {
+        tiers.push({
+          id: '480p',
+          label: 'Standard (480p)',
+          height: 480,
+          ext: 'MP4',
+          sizeLabel: findSizeForHeight(480, 719),
+        });
+      }
+      if ([...heights].some((h) => h >= 360)) {
+        tiers.push({
+          id: '360p',
+          label: 'Compact (360p)',
+          height: 360,
+          ext: 'MP4',
+          sizeLabel: findSizeForHeight(360, 479),
+        });
+      }
 
       return {
         success: true,
@@ -853,7 +1002,9 @@ export async function getYouTubeAvailableFormats(url) {
         hasFhd: maxHeight >= 1080,
         tiers,
         title: data.title || null,
+        author: data.uploader || data.channel || null,
         duration: data.duration || null,
+        thumbnailUrl: data.thumbnail || null,
       };
     }
   } catch (err) {
@@ -868,10 +1019,19 @@ export async function getYouTubeAvailableFormats(url) {
     has2k: true,
     hasFhd: true,
     tiers: [
-      { id: '4k', label: '4K Ultra HD (2160p Priority)', height: 2160 },
-      { id: '2k', label: '2K Quad HD (1440p)', height: 1440 },
-      { id: '1080p', label: 'Full HD (1080p)', height: 1080 },
-      { id: '720p', label: 'HD (720p)', height: 720 },
+      {
+        id: 'highest',
+        label: 'Highest Available (Auto Best)',
+        height: 2160,
+        ext: 'MP4',
+        isDefault: true,
+      },
+      { id: '4k', label: '4K Ultra HD (2160p)', height: 2160, ext: 'MP4' },
+      { id: '2k', label: '2K Quad HD (1440p)', height: 1440, ext: 'MP4' },
+      { id: '1080p', label: 'Full HD (1080p)', height: 1080, ext: 'MP4' },
+      { id: '720p', label: 'HD (720p)', height: 720, ext: 'MP4' },
+      { id: '480p', label: 'Standard (480p)', height: 480, ext: 'MP4' },
+      { id: '360p', label: 'Compact (360p)', height: 360, ext: 'MP4' },
     ],
   };
 }
