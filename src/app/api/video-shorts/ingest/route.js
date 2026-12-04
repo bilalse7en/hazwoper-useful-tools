@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 import path from 'path';
 import fs from 'fs';
 import { ingestMediaFile } from '@/lib/video-shorts/media-storage-service';
@@ -11,7 +11,22 @@ import {
   findActiveIngestionJob,
   findCompletedMedia,
   scheduleQueueTick,
+  processQueue,
+  persistJobRemote,
+  getRemoteJob,
 } from '@/lib/video-shorts/ingestion-queue-service';
+
+function triggerBackgroundWorker() {
+  scheduleQueueTick(50);
+  if (process.env.VITEST) return;
+  try {
+    after(async () => {
+      await processQueue();
+    });
+  } catch (_) {
+    // after() may not be available outside Next.js request lifecycle
+  }
+}
 import { getJob, loadAllJobs } from '@/lib/video-shorts/job-queue-service';
 import { isHumanVerifiedRequest } from '@/lib/video-shorts/human-verification';
 
@@ -174,6 +189,9 @@ export async function POST(request) {
       forceRefresh,
     });
 
+    await persistJobRemote(job, true);
+    triggerBackgroundWorker();
+
     console.log(
       `[ingest] Durable job enqueued: ${job.id} for videoId=${videoId}. Responding 202 in ${Date.now() - reqStart}ms`
     );
@@ -222,7 +240,10 @@ export async function GET(request) {
       });
     }
 
-    const job = getJob(jobId);
+    let job = getJob(jobId);
+    if (!job) {
+      job = await getRemoteJob(jobId);
+    }
     if (!job) {
       return NextResponse.json(
         { error: 'Ingestion job not found.' },
@@ -232,7 +253,7 @@ export async function GET(request) {
 
     // If job is queued or waiting retry, trigger queue pump
     if (['queued', 'waiting_retry'].includes(job.status)) {
-      scheduleQueueTick(50);
+      triggerBackgroundWorker();
     }
 
     return NextResponse.json({

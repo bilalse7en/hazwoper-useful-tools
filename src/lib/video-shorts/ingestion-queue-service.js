@@ -33,6 +33,60 @@ import { probeVideo } from './ffmpeg-service.js';
 import { ingestMediaFile, getMediaHubItem } from './media-storage-service.js';
 import { parseVttFile, mergeIntoPhraseCaptions } from './vtt-parser.js';
 import { getTempDir, getLocalMediaDir } from './storage-paths.js';
+import { supabase } from '@/lib/supabase';
+
+const REMOTE_JOB_PREFIX = 'video-jobs';
+const lastRemoteSyncMap = new Map();
+
+export async function persistJobRemote(job, force = false) {
+  if (!job || !job.id || process.env.VITEST) return;
+  const now = Date.now();
+  const lastSync = lastRemoteSyncMap.get(job.id) || 0;
+  const isTerminalOrMajor = [
+    'queued',
+    'validating',
+    'uploading',
+    'completed',
+    'failed',
+    'waiting_retry',
+  ].includes(job.status);
+
+  if (!force && !isTerminalOrMajor && now - lastSync < 1500) {
+    return;
+  }
+  lastRemoteSyncMap.set(job.id, now);
+
+  try {
+    const payload = Buffer.from(JSON.stringify(job), 'utf-8');
+    await supabase.storage
+      .from('media')
+      .upload(`${REMOTE_JOB_PREFIX}/${job.id}.json`, payload, {
+        contentType: 'application/json',
+        upsert: true,
+      });
+  } catch (_) {
+    // Non-fatal fallback
+  }
+}
+
+export async function getRemoteJob(jobId) {
+  if (!jobId || process.env.VITEST) return null;
+  try {
+    const { data, error } = await supabase.storage
+      .from('media')
+      .download(`${REMOTE_JOB_PREFIX}/${jobId}.json`);
+    if (error || !data) return null;
+    const text = await data.text();
+    const job = JSON.parse(text);
+    if (job && job.id) {
+      const allJobs = loadAllJobs();
+      allJobs[job.id] = job;
+      saveAllJobs(allJobs);
+      return job;
+    }
+  } catch (_) {}
+  return null;
+}
 
 // Concurrency & Lease Configuration
 const MAX_CONCURRENT_DOWNLOADS = 1;
@@ -231,6 +285,7 @@ export function createIngestionJob({
   const allJobs = loadAllJobs();
   allJobs[jobId] = job;
   saveAllJobs(allJobs);
+  persistJobRemote(job, true);
 
   console.log(
     `[IngestionQueue] Created durable ingestion job: ${jobId} for videoId=${cleanVideoId}`
@@ -263,6 +318,7 @@ export function updateIngestionJob(jobId, updates) {
   }
 
   saveAllJobs(jobs);
+  persistJobRemote(jobs[jobId]);
   return jobs[jobId];
 }
 

@@ -251,10 +251,25 @@ export function AIVideoShorts() {
       );
       setEstimatedTotalSeconds(estSecs);
 
+      let jobNotFoundCount = 0;
       const interval = setInterval(async () => {
         try {
           const res = await fetch(`/api/video-shorts/jobs?id=${jobId}`);
+          if (res.status === 404) {
+            jobNotFoundCount += 1;
+            if (jobNotFoundCount >= 2) {
+              clearInterval(interval);
+              if (typeof window !== 'undefined') {
+                localStorage.removeItem('active_shorts_job_id');
+              }
+              setIsProcessing(false);
+              setQueueStatus('idle');
+              setGenerationStartTime(null);
+            }
+            return;
+          }
           if (!res.ok) return;
+          jobNotFoundCount = 0;
           const data = await res.json();
           if (!data.success || !data.job) return;
 
@@ -387,12 +402,34 @@ export function AIVideoShorts() {
         localStorage.setItem('active_ingest_job_id', jobId);
       }
 
+      let ingestNotFoundCount = 0;
       const interval = setInterval(async () => {
         try {
           const res = await fetch(
             `/api/video-shorts/ingest?jobId=${encodeURIComponent(jobId)}`
           );
+          if (res.status === 404) {
+            ingestNotFoundCount += 1;
+            if (ingestNotFoundCount >= 2) {
+              clearInterval(interval);
+              autoGenerateRef.current = false;
+              if (typeof window !== 'undefined') {
+                localStorage.removeItem('active_ingest_job_id');
+              }
+              setIsProcessing(false);
+              setQueueStatus('idle');
+              setUploadProgress(0);
+              setDownloadStats(null);
+              setProcessingStatus('');
+              showToast(
+                'Download session expired or reset. Please paste your link and try again.',
+                'warning'
+              );
+            }
+            return;
+          }
           if (!res.ok) return;
+          ingestNotFoundCount = 0;
           const data = await res.json();
           if (!data.success) return;
 
