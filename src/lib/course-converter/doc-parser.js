@@ -237,7 +237,10 @@ export function segmentLessonWiseHtml(html, metadata = {}, options = {}) {
     const imgMeta = extractImageMetadata(bodyContent);
     const stripImages = options.stripImages !== false;
     const innerCleanHtml = normalizeHtmlContent(bodyContent, { stripImages });
-    const editorHtml = wrapInLmsContainer(innerCleanHtml, { stripImages });
+    const editorHtml = wrapInLmsContainer(innerCleanHtml, {
+      stripImages,
+      demoteH2ToH3: true,
+    });
     const duration = calculateTopicDuration(innerCleanHtml);
 
     // If images are OFF (stripImages = true), skip image codes, prompts, and set slide_type to content
@@ -301,6 +304,7 @@ export function segmentLessonWiseHtml(html, metadata = {}, options = {}) {
   }
 
   // If no quiz heading was explicitly detected, but questions were included in the last topic, extract them cleanly
+  // NEVER extract an instructional data table as quiz questions, and require real multiple-choice options (>= 2)
   if (
     knowledge_check.length === 0 &&
     options.includeQuizzes !== false &&
@@ -308,13 +312,21 @@ export function segmentLessonWiseHtml(html, metadata = {}, options = {}) {
   ) {
     const lastTopic = topics[topics.length - 1];
     const candidateHtml = lastTopic.leftDiv?.editorHtml || '';
-    if (
+    const htmlWithoutTables = candidateHtml.replace(
+      /<table[^>]*>[\s\S]*?<\/table>/gi,
+      ''
+    );
+    const hasQuizSignal =
+      isQuizHeading(lastTopic.name) ||
       /(?:Question\s*\d+|1[.:]\s+.*?[A-D][.:]\s+|Correct\s*Answer:)/i.test(
-        candidateHtml
-      )
-    ) {
+        htmlWithoutTables
+      );
+    if (hasQuizSignal) {
       const parsedQuestions = parseQuizFromHtml(candidateHtml, 'q');
-      if (parsedQuestions.length > 0) {
+      const hasRealOptions = parsedQuestions.some(
+        (q) => Array.isArray(q.options) && q.options.length >= 2
+      );
+      if (parsedQuestions.length > 0 && hasRealOptions) {
         knowledge_check.push(...parsedQuestions);
         // If the last topic was solely the quiz/question section, remove it from topics so it doesn't double
         if (
@@ -489,7 +501,10 @@ export function segmentCourseWiseHtml(html, metadata = {}, options = {}) {
     const imgMeta = extractImageMetadata(bodyContent);
     const stripImages = options.stripImages !== false;
     const innerCleanHtml = normalizeHtmlContent(bodyContent, { stripImages });
-    const editorHtml = wrapInLmsContainer(innerCleanHtml, { stripImages });
+    const editorHtml = wrapInLmsContainer(innerCleanHtml, {
+      stripImages,
+      demoteH2ToH3: true,
+    });
     const duration = calculateTopicDuration(innerCleanHtml);
 
     // If images are OFF (stripImages = true), skip image codes, prompts, and set slide_type to content

@@ -72,7 +72,29 @@ export function ensureEmptyCourseTitleTopic(
   if (isFirstAlreadyEmptyCourseTitle) {
     first.name = cleanCourse;
     first.headingContent = cleanCourse;
+    first.selectedTemplate = 0;
+    first.slide_type = 'image';
     if (!first.leftDiv) first.leftDiv = {};
+    first.leftDiv.audio = first.leftDiv.audio || {
+      isAudio: false,
+      audioURL: '',
+      audioFile: '',
+      audioName: '',
+    };
+    first.leftDiv.image = first.leftDiv.image || {
+      isImage: false,
+      imageURL: '',
+      imageFile: '',
+      imageName: '',
+    };
+    first.leftDiv.video = first.leftDiv.video || {
+      isVideo: false,
+      videoURL: '',
+      videoFile: '',
+      videoName: '',
+    };
+    first.leftDiv.width = 'col-12';
+    first.leftDiv.isEditorSelected = false;
     first.leftDiv.editor = '';
     first.leftDiv.editorHtml = '';
     first.leftDiv.editorSaved = '';
@@ -89,7 +111,7 @@ export function ensureEmptyCourseTitleTopic(
     selectedTemplate: 0,
     lessonId: lesId,
     moduleId: modId,
-    slide_type: 'text',
+    slide_type: 'image',
     allocated_duration_seconds: 30,
     topicDuration: 30,
     image_source: '',
@@ -110,7 +132,7 @@ export function ensureEmptyCourseTitleTopic(
       editorHtmlSaved: '',
       captureTime: [],
       mediaDuration: 0,
-      isEditorSelected: true,
+      isEditorSelected: false,
       mediaCurrentTime: 0,
     },
     rightDiv: {
@@ -506,6 +528,7 @@ export function cleanTopicSlideContent(topic, options = {}) {
   const wrapped = wrapInLmsContainer(cleanInner, {
     stripImages,
     preserveTailwind: shouldPreserveTailwind,
+    demoteH2ToH3: true,
   });
 
   // Preserve audio duration and media duration if topic has audio
@@ -531,10 +554,31 @@ export function cleanTopicSlideContent(topic, options = {}) {
   }
 
   if (!topic.leftDiv) topic.leftDiv = {};
+  topic.leftDiv.audio = topic.leftDiv.audio || {
+    isAudio: false,
+    audioURL: '',
+    audioFile: '',
+    audioName: '',
+  };
+  topic.leftDiv.video = topic.leftDiv.video || {
+    isVideo: false,
+    videoURL: '',
+    videoFile: '',
+    videoName: '',
+  };
+  topic.leftDiv.captureTime = topic.leftDiv.captureTime || [];
+  topic.leftDiv.mediaDuration = topic.leftDiv.mediaDuration ?? 0;
+  topic.leftDiv.mediaCurrentTime = topic.leftDiv.mediaCurrentTime ?? 0;
   topic.leftDiv.editor = wrapped;
   topic.leftDiv.editorHtml = wrapped;
   topic.leftDiv.editorSaved = wrapped;
   topic.leftDiv.editorHtmlSaved = wrapped;
+
+  // Empty title slides default to full-screen (selectedTemplate: 0) with Media selected (isEditorSelected: false)
+  if (!cleanInner) {
+    topic.selectedTemplate = 0;
+    topic.leftDiv.isEditorSelected = false;
+  }
 
   if (stripImages) {
     topic.slide_type = 'content';

@@ -14,13 +14,17 @@
 export function validateCourseJson(courseJson) {
   const checks = [];
 
-  function addCheck(id, name, passed, level, message) {
+  function addCheck(id, name, passed, level, message, extra = {}) {
     checks.push({
       id,
       name,
       passed: Boolean(passed),
       level, // 'error' | 'warning' | 'info'
       message,
+      ...(extra.guide ? { guide: extra.guide } : {}),
+      ...(extra.affectedItems && extra.affectedItems.length > 0
+        ? { affectedItems: extra.affectedItems }
+        : {}),
     });
   }
 
@@ -145,6 +149,7 @@ export function validateCourseJson(courseJson) {
   // Check 6: Topics have leftDiv.editorHtml populated (exempt intentional Course Title slides)
   const courseTitle = courseJson.course_title || courseJson.courseTitle || '';
   let emptyEditors = 0;
+  const emptyTopicItems = [];
   for (const t of allTopics) {
     const isCourseTitleSlide =
       (courseTitle &&
@@ -160,6 +165,12 @@ export function validateCourseJson(courseJson) {
     const html = t.leftDiv?.editorHtml;
     if (!html || typeof html !== 'string' || html.trim().length === 0) {
       emptyEditors += 1;
+      emptyTopicItems.push({
+        type: 'topic',
+        topicId: t.id,
+        label: t.name || t.headingContent || t.id,
+        tab: 'hierarchy',
+      });
     }
   }
   const passedEditors = emptyEditors === 0 && allTopics.length > 0;
@@ -170,11 +181,19 @@ export function validateCourseJson(courseJson) {
     passedEditors ? 'info' : 'error',
     passedEditors
       ? `All ${allTopics.length} topics have populated leftDiv.editorHtml content.`
-      : `${emptyEditors} topic(s) have empty leftDiv.editorHtml.`
+      : `${emptyEditors} topic(s) have empty leftDiv.editorHtml.`,
+    passedEditors
+      ? {}
+      : {
+          guide:
+            'Click "Go to Slide" to add instructional content or delete the empty slide.',
+          affectedItems: emptyTopicItems,
+        }
   );
 
   // Check 7: Clean HTML check (No MsoNormal, no raw Word artifacts, no mso- styles)
   let wordArtifactsFound = 0;
+  const dirtyHtmlItems = [];
   for (const t of allTopics) {
     const html = t.leftDiv?.editorHtml || '';
     if (
@@ -184,6 +203,13 @@ export function validateCourseJson(courseJson) {
       /<\/?w:/i.test(html)
     ) {
       wordArtifactsFound += 1;
+      dirtyHtmlItems.push({
+        type: 'topic',
+        topicId: t.id,
+        label: t.name || t.headingContent || t.id,
+        tab: 'hierarchy',
+        quickFix: 'purge_classes',
+      });
     }
   }
   const passedCleanHtml = wordArtifactsFound === 0;
@@ -194,7 +220,14 @@ export function validateCourseJson(courseJson) {
     passedCleanHtml ? 'info' : 'warning',
     passedCleanHtml
       ? 'Clean HTML: Zero Word artifacts (MsoNormal, mso- styles, Office XML) detected.'
-      : `${wordArtifactsFound} topic(s) contain uncleaned Word classes or styles.`
+      : `${wordArtifactsFound} topic(s) contain uncleaned Word classes or styles.`,
+    passedCleanHtml
+      ? {}
+      : {
+          guide:
+            'Click "Purge All Classes" or "Go to Slide" to strip Word MsoNormal / mso- styles automatically.',
+          affectedItems: dirtyHtmlItems,
+        }
   );
 
   // Check 8: Duration calculations consistency
@@ -228,15 +261,29 @@ export function validateCourseJson(courseJson) {
     durPassed ? 'info' : 'warning',
     durPassed
       ? `Total duration: ${calculatedGrandTotal}s (Slides: ${calculatedSlidesSec}s, Quizzes: ${calculatedKcSec}s, Exam: ${finalExamSec}s). All duration sums reconcile.`
-      : `Duration mismatch: reported total ${durObj.total_seconds}s vs calculated ${calculatedGrandTotal}s.`
+      : `Duration mismatch: reported total ${durObj.total_seconds}s vs calculated ${calculatedGrandTotal}s.`,
+    durPassed
+      ? {}
+      : {
+          guide:
+            'Click "Fix Durations Now" to recalculate slide, quiz, and course totals automatically.',
+          affectedItems: [
+            {
+              type: 'course',
+              label: `Recalculate Durations (${calculatedGrandTotal}s)`,
+              quickFix: 'recalculate_durations',
+            },
+          ],
+        }
   );
 
   // Check 9: Lesson quiz questions completeness
   let totalKcQuestions = 0;
   let invalidKcQuestions = 0;
-  modules.forEach((m) => {
-    (m.lessons || []).forEach((l) => {
-      (l.knowledge_check || []).forEach((q) => {
+  const invalidKcItems = [];
+  modules.forEach((m, mIdx) => {
+    (m.lessons || []).forEach((l, lIdx) => {
+      (l.knowledge_check || []).forEach((q, qIdx) => {
         totalKcQuestions += 1;
         const stem = (q.question || q.question_text || '').trim();
         const opts = Array.isArray(q.options) ? q.options : [];
@@ -260,6 +307,23 @@ export function validateCourseJson(courseJson) {
           !hasMatchingAnswer
         ) {
           invalidKcQuestions += 1;
+          const reason = !stem
+            ? 'Missing question text'
+            : opts.length < 2
+              ? `Only ${opts.length} option(s)`
+              : 'Missing/unmatched correct answer';
+          invalidKcItems.push({
+            type: 'question',
+            moduleIndex: mIdx,
+            lessonIndex: lIdx,
+            questionIndex: qIdx,
+            questionId: q.question_id,
+            lessonId: l.lesson_id,
+            lessonTitle: l.lesson_title || `Lesson ${lIdx + 1}`,
+            label: `${l.lesson_title || `Lesson ${lIdx + 1}`} • Q${qIdx + 1}: ${(stem || 'Untitled').slice(0, 60)} (${reason})`,
+            tab: 'quiz',
+            quickFix: 'edit_or_delete_question',
+          });
         }
       });
     });
@@ -274,7 +338,14 @@ export function validateCourseJson(courseJson) {
       ? totalKcQuestions > 0
         ? `${totalKcQuestions} quiz question(s) verified with question stems, options, and matching correct answers.`
         : 'No quiz questions in this course (Quizzes excluded or not present in source document).'
-      : `${invalidKcQuestions} quiz question(s) lack required options, stems, or matching correct answers.`
+      : `${invalidKcQuestions} quiz question(s) lack required options, stems, or matching correct answers.`,
+    passedKc
+      ? {}
+      : {
+          guide:
+            'Either click "Edit Question" to add at least 2 options & mark the correct answer, OR click "Remove" if a non-quiz line was accidentally parsed as a question.',
+          affectedItems: invalidKcItems,
+        }
   );
 
   // Check 10: Final exam validation (if present)
@@ -312,6 +383,7 @@ export function validateCourseJson(courseJson) {
 
   // Check 11: Zero quiz content leakage into topics
   let leakCount = 0;
+  const leakItems = [];
   for (const t of allTopics) {
     const html = t.leftDiv?.editorHtml || '';
     if (
@@ -320,6 +392,12 @@ export function validateCourseJson(courseJson) {
       /<p>[A-D]\.\s+.*\(correct\)/i.test(html)
     ) {
       leakCount += 1;
+      leakItems.push({
+        type: 'topic',
+        topicId: t.id,
+        label: t.name || t.headingContent || t.id,
+        tab: 'hierarchy',
+      });
     }
   }
   const passedLeak = leakCount === 0;
@@ -330,7 +408,14 @@ export function validateCourseJson(courseJson) {
     passedLeak ? 'info' : 'error',
     passedLeak
       ? 'Zero quiz questions leaked into instructional topic slides.'
-      : `${leakCount} topic(s) contain quiz questions or answer keys inside instructional slides.`
+      : `${leakCount} topic(s) contain quiz questions or answer keys inside instructional slides.`,
+    passedLeak
+      ? {}
+      : {
+          guide:
+            'Click "Go to Slide" to remove leaked quiz text from the instructional slide.',
+          affectedItems: leakItems,
+        }
   );
 
   // Check 12: Unique IDs across all entities

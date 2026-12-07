@@ -10,21 +10,31 @@
  * Regex patterns to detect quiz or assessment sections
  */
 export const QUIZ_HEADER_REGEX =
-  /(?:(?:lesson|module|chapter|section|unit)?\s*\d*[:.\s-]*\s*(?:quiz|knowledge\s*check|self[- ]assessment|practice\s*quiz|assessment|review\s*questions|review\s*quiz|check\s*your\s*understanding|practice\s*questions)|^(?:quiz|assessment|knowledge\s*check)\b)/i;
+  /^(?:(?:lesson|module|chapter|section|unit)\s*\d*[:.\s-]*\s*)?(?:quiz(?:\s*questions?)?|knowledge\s*check|self[- ]assessment|practice\s*quiz|practice\s*questions|review\s*questions|review\s*quiz|check\s*your\s*understanding|assessment)(?:\s*[:\-–—]|\s*\(\d+\s*questions?\))?$/i;
 export const FINAL_EXAM_HEADER_REGEX =
-  /(?:final\s*exam|comprehensive\s*(?:final\s*)?exam|course\s*(?:final\s*)?assessment|certification\s*exam)/i;
+  /^(?:(?:course|comprehensive)\s*)?(?:final\s*exam|certification\s*exam|course\s*(?:final\s*)?assessment)(?:\s*[:\-–—]|\s*\(\d+\s*questions?\))?$/i;
 
 /**
- * Check if a title or heading indicates a quiz or exam
+ * Check if a title or heading indicates a quiz or exam.
+ * Rejects full sentences / body paragraphs (e.g., "The purpose of the assessment is...").
  */
 export function isQuizHeading(title) {
-  if (!title) return false;
-  return QUIZ_HEADER_REGEX.test(title);
+  if (!title || typeof title !== 'string') return false;
+  const clean = title.replace(/\s+/g, ' ').trim();
+  if (!clean || clean.length > 80 || /[.?!]$/.test(clean)) return false;
+  return QUIZ_HEADER_REGEX.test(clean);
 }
 
 export function isFinalExamHeading(title) {
-  if (!title) return false;
-  return FINAL_EXAM_HEADER_REGEX.test(title);
+  if (!title || typeof title !== 'string') return false;
+  const clean = title
+    .replace(/\.(?:docx?|pdf|pptx?|json)$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean || clean.length > 90 || /[.?!]$/.test(clean)) return false;
+  return /(?:^|\b)(?:final\s*exam|comprehensive\s*(?:final\s*)?exam|course\s*(?:final\s*)?assessment|certification\s*exam)(?:\b|$)/i.test(
+    clean
+  );
 }
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
@@ -257,28 +267,41 @@ export function parseQuizFromHtml(quizHtml, idPrefix = 'q') {
   // Pre-process tables, ordered lists, and unordered lists so options are cleanly preserved with letters
   let preprocessed = quizHtml;
 
-  // 1. Convert table rows where cell 1 is an option letter or Question header
+  // 1. Inspect tables: only convert tables that actually look like Quiz tables
+  // (contain A-H option cells, Question N headers, or Answer/Correct cells).
+  // Normal instructional tables (like "Steps of a Pre-Job Assessment" with "1. Review...") are stripped so they NEVER become fake quiz questions.
   preprocessed = preprocessed.replace(
-    /<tr[^>]*>([\s\S]*?)<\/tr>/gi,
-    (m, row) => {
-      const cells = [];
-      row.replace(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi, (_, text) => {
-        cells.push(text.replace(/<[^>]*>/g, '').trim());
-      });
-      if (cells.length >= 2) {
-        const col1 = cells[0];
-        const col2 = cells.slice(1).join(' ').trim();
-        if (/^[A-H]$/i.test(col1)) {
-          return `<p>${col1.toUpperCase()}. ${col2}</p>`;
-        } else if (/^(?:Question|Q\.?)\s*\d+/i.test(col1)) {
-          return `<p>${col1}: ${col2}</p>`;
-        } else if (/^(?:Answer|Correct|Ans|Key)/i.test(col1)) {
-          return `<p>Answer: ${col2}</p>`;
-        } else if (/^(?:Explanation|Rationale|Feedback)/i.test(col1)) {
-          return `<p>Explanation: ${col2}</p>`;
+    /<table[^>]*>[\s\S]*?<\/table>/gi,
+    (tableHtml) => {
+      let isQuizTable = false;
+      const convertedRows = tableHtml.replace(
+        /<tr[^>]*>([\s\S]*?)<\/tr>/gi,
+        (m, row) => {
+          const cells = [];
+          row.replace(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi, (_, text) => {
+            cells.push(text.replace(/<[^>]*>/g, '').trim());
+          });
+          if (cells.length >= 2) {
+            const col1 = cells[0];
+            const col2 = cells.slice(1).join(' ').trim();
+            if (/^[A-H]$/i.test(col1)) {
+              isQuizTable = true;
+              return `<p>${col1.toUpperCase()}. ${col2}</p>`;
+            } else if (/^(?:Question|Q\.?)\s*\d+/i.test(col1)) {
+              isQuizTable = true;
+              return `<p>${col1}: ${col2}</p>`;
+            } else if (/^(?:Answer|Correct|Ans|Key)/i.test(col1)) {
+              isQuizTable = true;
+              return `<p>Answer: ${col2}</p>`;
+            } else if (/^(?:Explanation|Rationale|Feedback)/i.test(col1)) {
+              isQuizTable = true;
+              return `<p>Explanation: ${col2}</p>`;
+            }
+          }
+          return m;
         }
-      }
-      return m;
+      );
+      return isQuizTable ? convertedRows : '';
     }
   );
 

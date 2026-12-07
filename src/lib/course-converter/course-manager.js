@@ -819,8 +819,8 @@ export function mergeIntroAndLearningObjectives(courseJson, options = {}) {
           ...topics[0],
           name: lessonBaseName,
           headingContent: lessonBaseName,
-          selectedTemplate: 1,
-          slide_type: 'content',
+          selectedTemplate: 0,
+          slide_type: 'image',
           allocated_duration_seconds: 30,
           topicDuration: 30,
           image_source: '',
@@ -829,8 +829,23 @@ export function mergeIntroAndLearningObjectives(courseJson, options = {}) {
           has_embedded_image: false,
           leftDiv: {
             ...(topics[0].leftDiv || {}),
+            audio: topics[0].leftDiv?.audio || {
+              isAudio: false,
+              audioURL: '',
+              audioFile: '',
+              audioName: '',
+            },
+            video: topics[0].leftDiv?.video || {
+              isVideo: false,
+              videoURL: '',
+              videoFile: '',
+              videoName: '',
+            },
+            captureTime: topics[0].leftDiv?.captureTime || [],
+            mediaDuration: topics[0].leftDiv?.mediaDuration ?? 0,
+            mediaCurrentTime: topics[0].leftDiv?.mediaCurrentTime ?? 0,
             width: 'col-12',
-            isEditorSelected: true,
+            isEditorSelected: false,
             editor: emptyDiv,
             editorHtml: emptyDiv,
             editorSaved: emptyDiv,
@@ -878,10 +893,10 @@ export function mergeIntroAndLearningObjectives(courseJson, options = {}) {
           id: `${les.lesson_id}_1`,
           name: lessonBaseName,
           headingContent: lessonBaseName,
-          selectedTemplate: 1,
+          selectedTemplate: 0,
           lessonId: les.lesson_id,
           moduleId: mod.module_id,
-          slide_type: 'content',
+          slide_type: 'image',
           allocated_duration_seconds: 30,
           topicDuration: 30,
           image_source: '',
@@ -889,8 +904,23 @@ export function mergeIntroAndLearningObjectives(courseJson, options = {}) {
           image_prompt: '',
           has_embedded_image: false,
           leftDiv: {
+            audio: {
+              isAudio: false,
+              audioURL: '',
+              audioFile: '',
+              audioName: '',
+            },
+            video: {
+              isVideo: false,
+              videoURL: '',
+              videoFile: '',
+              videoName: '',
+            },
+            captureTime: [],
+            mediaDuration: 0,
+            mediaCurrentTime: 0,
             width: 'col-12',
-            isEditorSelected: true,
+            isEditorSelected: false,
             editor: emptyDiv,
             editorHtml: emptyDiv,
             editorSaved: emptyDiv,
@@ -1052,6 +1082,7 @@ export function purgeCourseClassesAndStyles(course, options = {}) {
 
         const cleaned = wrapInLmsContainer(rawHtml, {
           preserveTailwind: false,
+          demoteH2ToH3: true,
           stripImages: options.stripImages === true, // Default to FALSE to ensure 100% content preservation (zero instructional paragraphs or text skipped)
         });
 

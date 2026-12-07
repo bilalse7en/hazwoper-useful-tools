@@ -57,6 +57,7 @@ import { Badge } from '@/components/ui/badge';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
@@ -91,6 +92,9 @@ import {
   detectSeparateIntroAndObjectives,
   mergeIntroAndLearningObjectives,
   purgeCourseClassesAndStyles,
+  detectCalloutAndHeadingCandidates,
+  applyCandidateToCourseJson,
+  applyAllCandidatesToCourseJson,
 } from '@/lib/course-converter';
 
 export default function CourseJsonConverter() {
@@ -191,6 +195,10 @@ export default function CourseJsonConverter() {
   const [showMergeIntroModal, setShowMergeIntroModal] = useState(false);
   const [pendingMergeCandidates, setPendingMergeCandidates] = useState([]);
   const [pendingMergeCourse, setPendingMergeCourse] = useState(null);
+
+  // Callout & Heading Review (1-by-1 or Apply All) modal state
+  const [showHeadingReviewModal, setShowHeadingReviewModal] = useState(false);
+  const [headingReviewCandidates, setHeadingReviewCandidates] = useState([]);
 
   // User feedback toast/action banner
   const [actionMessage, setActionMessage] = useState('');
@@ -1669,6 +1677,61 @@ export default function CourseJsonConverter() {
   };
 
   /**
+   * Scans courseJson for any unconverted Callout tables, <th><h3> issues, or borderline bold headings
+   * and opens the 1-by-1 / Apply All review modal.
+   */
+  const handleOpenHeadingReview = () => {
+    if (!courseJson) return;
+    const candidates = detectCalloutAndHeadingCandidates(courseJson);
+    setHeadingReviewCandidates(candidates);
+    setShowHeadingReviewModal(true);
+  };
+
+  const syncEditedTopicAfterUpdate = (updatedCourse) => {
+    if (!activeTopic || !updatedCourse) return;
+    const flat = (updatedCourse.modules || []).flatMap((m) =>
+      (m.lessons || []).flatMap((l) => l.topics || [])
+    );
+    const current = flat.find((t) => t.id === activeTopic.id);
+    if (current) {
+      setEditedTopicHtml(current.leftDiv?.editorHtml || '');
+    }
+  };
+
+  const handleApplyOneCandidate = (candidate) => {
+    if (!courseJson || !candidate) return;
+    const updated = applyCandidateToCourseJson(courseJson, candidate);
+    setCourseJson(updated);
+    setParsedData(updated);
+    syncEditedTopicAfterUpdate(updated);
+    setHeadingReviewCandidates((prev) =>
+      prev.filter((c) => c.id !== candidate.id)
+    );
+    showToast(`Applied: ${candidate.label}`);
+  };
+
+  const handleSkipOneCandidate = (candidateId) => {
+    setHeadingReviewCandidates((prev) =>
+      prev.filter((c) => c.id !== candidateId)
+    );
+  };
+
+  const handleApplyAllCandidates = () => {
+    if (!courseJson || headingReviewCandidates.length === 0) return;
+    const count = headingReviewCandidates.length;
+    const updated = applyAllCandidatesToCourseJson(
+      courseJson,
+      headingReviewCandidates
+    );
+    setCourseJson(updated);
+    setParsedData(updated);
+    syncEditedTopicAfterUpdate(updated);
+    setHeadingReviewCandidates([]);
+    setShowHeadingReviewModal(false);
+    showToast(`Applied all ${count} callout & heading updates!`);
+  };
+
+  /**
    * Executes merging of separate Introduction and Learning Objectives slides across all numbered lessons:
    * 1. Merges Introduction paragraph first, then Learning Objectives into 1 slide named "Introduction / Learning Objectives".
    * 2. Formats the first topic as an empty slide without content, with title = lesson name (without "Lesson X:").
@@ -2360,6 +2423,19 @@ export default function CourseJsonConverter() {
             >
               <Brush className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
               Purge Random Classes &amp; Styles
+            </Button>
+          )}
+
+          {courseJson && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleOpenHeadingReview}
+              className="gap-1.5 border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-xs shadow-2xs font-semibold"
+              title="Review callout cards and borderline bold headings (Apply 1-by-1 or Apply All)"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+              Review Headings &amp; Callouts
             </Button>
           )}
 
@@ -3989,12 +4065,11 @@ export default function CourseJsonConverter() {
                               <div
                                 className={cn(
                                   'max-w-none text-slate-700 dark:text-slate-300',
-                                  !displayedTopicHtml.includes('bg-[') &&
-                                    !displayedTopicHtml.includes('grid') &&
+                                  !displayedTopicHtml.includes('grid') &&
                                     !displayedTopicHtml.includes('#EEF1F4') &&
                                     !displayedTopicHtml.includes('pptx-') &&
                                     !displayedTopicHtml.includes('style=') &&
-                                    'prose prose-sm dark:prose-invert'
+                                    'lms-preview-content'
                                 )}
                                 dangerouslySetInnerHTML={{
                                   __html: displayedTopicHtml,
@@ -4019,12 +4094,11 @@ export default function CourseJsonConverter() {
                             <div
                               className={cn(
                                 'max-w-none text-slate-700 dark:text-slate-300',
-                                !displayedTopicHtml.includes('bg-[') &&
-                                  !displayedTopicHtml.includes('grid') &&
+                                !displayedTopicHtml.includes('grid') &&
                                   !displayedTopicHtml.includes('#EEF1F4') &&
                                   !displayedTopicHtml.includes('pptx-') &&
                                   !displayedTopicHtml.includes('style=') &&
-                                  'prose prose-sm dark:prose-invert'
+                                  'lms-preview-content'
                               )}
                               dangerouslySetInnerHTML={{
                                 __html: displayedTopicHtml,
@@ -4631,11 +4705,163 @@ export default function CourseJsonConverter() {
                     ) : (
                       <XCircle className="h-4 w-4 text-red-600 flex-shrink-0 mt-0.5" />
                     )}
-                    <div className="flex-1">
-                      <div className="font-semibold">{check.name}</div>
-                      <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                        {check.message}
+                    <div className="flex-1 space-y-2">
+                      <div>
+                        <div className="font-semibold">{check.name}</div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                          {check.message}
+                        </div>
                       </div>
+
+                      {!check.passed && check.guide && (
+                        <div className="p-2 rounded-md bg-white/70 dark:bg-slate-900/60 border border-red-200/70 dark:border-red-900/40 text-[11px] text-slate-700 dark:text-slate-300">
+                          <strong className="text-red-700 dark:text-red-400">
+                            How to fix:{' '}
+                          </strong>
+                          {check.guide}
+                        </div>
+                      )}
+
+                      {!check.passed &&
+                        Array.isArray(check.affectedItems) &&
+                        check.affectedItems.length > 0 && (
+                          <div className="space-y-1.5 pt-1">
+                            {check.affectedItems.map((item, idx) => (
+                              <div
+                                key={`${check.id}_item_${idx}`}
+                                className="flex items-center justify-between gap-2 p-2 rounded-md bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 flex-wrap"
+                              >
+                                <span className="text-[11px] font-medium text-slate-800 dark:text-slate-200 truncate max-w-md">
+                                  {item.label}
+                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {item.type === 'topic' && item.topicId && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      className="h-6 px-2 text-[10px] font-semibold"
+                                      onClick={() => {
+                                        const flatTops = (
+                                          courseJson.modules || []
+                                        ).flatMap((m) =>
+                                          (m.lessons || []).flatMap(
+                                            (l) => l.topics || []
+                                          )
+                                        );
+                                        const targetIdx = flatTops.findIndex(
+                                          (t) => t.id === item.topicId
+                                        );
+                                        if (targetIdx >= 0) {
+                                          setSelectedTopicIndex(targetIdx);
+                                        }
+                                        setActiveTab('hierarchy');
+                                      }}
+                                    >
+                                      Go to Slide
+                                    </Button>
+                                  )}
+
+                                  {item.quickFix === 'purge_classes' && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      className="h-6 px-2 text-[10px] font-semibold bg-rose-600 hover:bg-rose-700 text-white"
+                                      onClick={handlePurgeClassesAndStyles}
+                                    >
+                                      Purge All Classes
+                                    </Button>
+                                  )}
+
+                                  {item.quickFix ===
+                                    'recalculate_durations' && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      className="h-6 px-2 text-[10px] font-semibold bg-blue-600 hover:bg-blue-700 text-white"
+                                      onClick={() => {
+                                        const updated =
+                                          recalculateCourseDurations(
+                                            courseJson
+                                          );
+                                        setCourseJson(updated);
+                                        setValidation(
+                                          validateCourseJson(updated)
+                                        );
+                                        showToast(
+                                          'Recalculated all slide, quiz, and course durations!'
+                                        );
+                                      }}
+                                    >
+                                      Fix Durations Now
+                                    </Button>
+                                  )}
+
+                                  {item.type === 'question' && (
+                                    <>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-6 px-2 text-[10px] font-semibold"
+                                        onClick={() => setActiveTab('quiz')}
+                                      >
+                                        Go to Quiz
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        className="h-6 px-2 text-[10px] font-semibold bg-blue-600 hover:bg-blue-700 text-white"
+                                        onClick={() => {
+                                          const mod =
+                                            courseJson.modules?.[
+                                              item.moduleIndex
+                                            ];
+                                          const les =
+                                            mod?.lessons?.[item.lessonIndex];
+                                          const q =
+                                            les?.knowledge_check?.[
+                                              item.questionIndex
+                                            ];
+                                          if (q) {
+                                            handleOpenEditQuestion(
+                                              q,
+                                              false,
+                                              mod?.module_id,
+                                              les?.lesson_id
+                                            );
+                                          }
+                                        }}
+                                      >
+                                        Edit Question
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="destructive"
+                                        className="h-6 px-2 text-[10px] font-semibold"
+                                        onClick={() => {
+                                          const res = deleteQuestionFromCourse(
+                                            courseJson,
+                                            item.questionId,
+                                            { isFinalExam: false }
+                                          );
+                                          setCourseJson(res.courseJson);
+                                          setValidation(res.validation);
+                                          showToast(
+                                            'Removed invalid question!'
+                                          );
+                                        }}
+                                      >
+                                        Remove
+                                      </Button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                     </div>
                   </div>
                 ))}
@@ -5554,6 +5780,113 @@ export default function CourseJsonConverter() {
               <Plus className="h-4 w-4" />
               Add Slide
             </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Review Callouts & Borderline Headings Modal (Apply 1-by-1 or Apply All) */}
+      <Dialog
+        open={showHeadingReviewModal}
+        onOpenChange={setShowHeadingReviewModal}
+      >
+        <DialogContent className="max-w-3xl max-h-[85vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle className="flex items-center justify-between gap-2 text-base">
+              <span>Review Callouts &amp; Bold Headings</span>
+              {headingReviewCandidates.length > 0 && (
+                <Badge variant="outline" className="text-xs font-mono">
+                  {headingReviewCandidates.length} pending
+                </Badge>
+              )}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Tables with HAZARD, SAFETY NOTE, WHY IT MATTERS, PAUSE TO
+              CONSIDER, WATCH OUT FOR, or KEY PRINCIPLE convert to Tailwind
+              cards (no &lt;h3&gt;). Borderline bold lines can be applied 1-by-1
+              or all at once.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex-1 overflow-y-auto space-y-3 py-2 pr-1">
+            {headingReviewCandidates.length === 0 ? (
+              <div className="p-6 text-center text-xs text-muted-foreground border border-dashed rounded-xl">
+                All callout boxes, table &lt;th&gt; cells, and short bold
+                headings are already clean!
+              </div>
+            ) : (
+              headingReviewCandidates.map((cand) => (
+                <div
+                  key={cand.id}
+                  className="p-3.5 rounded-xl border border-border bg-card space-y-2.5 shadow-xs"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] font-bold"
+                        >
+                          {cand.label}
+                        </Badge>
+                        <span className="text-[11px] font-semibold text-foreground truncate">
+                          {cand.lessonName} → {cand.topicName}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground truncate max-w-xl">
+                        {cand.previewText}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleSkipOneCandidate(cand.id)}
+                        className="h-7 text-xs"
+                      >
+                        Skip
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => handleApplyOneCandidate(cand)}
+                        className="h-7 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                      >
+                        Apply
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div
+                    className="p-2.5 rounded-lg bg-muted/30 border border-border/50 text-xs overflow-x-auto"
+                    dangerouslySetInnerHTML={{ __html: cand.proposedSnippet }}
+                  />
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setShowHeadingReviewModal(false)}
+            >
+              Close
+            </Button>
+            {headingReviewCandidates.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleApplyAllCandidates}
+                className="bg-blue-600 hover:bg-blue-700 text-white font-semibold gap-1.5"
+              >
+                <Check className="h-4 w-4" />
+                Apply All ({headingReviewCandidates.length})
+              </Button>
+            )}
           </div>
         </DialogContent>
       </Dialog>
