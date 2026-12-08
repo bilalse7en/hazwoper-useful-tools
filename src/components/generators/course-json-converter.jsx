@@ -4233,11 +4233,29 @@ export default function CourseJsonConverter() {
                           </div>
                         </div>
 
-                        <p className="text-sm font-medium text-slate-900 dark:text-white">
-                          {q.question ||
+                        {(() => {
+                          const stem =
+                            q.question ||
                             q.question_text ||
-                            'No question text provided'}
-                        </p>
+                            'No question text provided';
+                          if (/<\/?(?:p|strong|em|br)\b/i.test(stem)) {
+                            const safeHtml = stem.replace(
+                              /<(?!\/?(?:p|strong|em|br)\b)[^>]*>/gi,
+                              ''
+                            );
+                            return (
+                              <div
+                                className="text-sm font-medium text-slate-900 dark:text-white space-y-2 [&_p]:m-0 [&_strong]:font-bold"
+                                dangerouslySetInnerHTML={{ __html: safeHtml }}
+                              />
+                            );
+                          }
+                          return (
+                            <p className="text-sm font-medium text-slate-900 dark:text-white">
+                              {stem}
+                            </p>
+                          );
+                        })()}
 
                         {/* Options with Clickable Correct Answer Selection */}
                         <div className="space-y-2 pt-1">
@@ -4505,11 +4523,29 @@ export default function CourseJsonConverter() {
                             </div>
                           </div>
 
-                          <p className="text-sm font-medium text-slate-900 dark:text-white">
-                            {q.question ||
+                          {(() => {
+                            const stem =
+                              q.question ||
                               q.question_text ||
-                              'No question text provided'}
-                          </p>
+                              'No question text provided';
+                            if (/<\/?(?:p|strong|em|br)\b/i.test(stem)) {
+                              const safeHtml = stem.replace(
+                                /<(?!\/?(?:p|strong|em|br)\b)[^>]*>/gi,
+                                ''
+                              );
+                              return (
+                                <div
+                                  className="text-sm font-medium text-slate-900 dark:text-white space-y-2 [&_p]:m-0 [&_strong]:font-bold"
+                                  dangerouslySetInnerHTML={{ __html: safeHtml }}
+                                />
+                              );
+                            }
+                            return (
+                              <p className="text-sm font-medium text-slate-900 dark:text-white">
+                                {stem}
+                              </p>
+                            );
+                          })()}
 
                           {/* Options with Clickable Correct Answer Selection */}
                           <div className="space-y-2 pt-1">

@@ -808,9 +808,25 @@ function InteractiveQuizItem({
       )}
 
       {/* Question Title */}
-      <h4 className={cn('text-sm md:text-base leading-snug', titleColor)}>
-        {q.question}
-      </h4>
+      {typeof q.question === 'string' &&
+      /<\/?(?:p|strong|em|br)\b/i.test(q.question) ? (
+        <div
+          className={cn(
+            'text-sm md:text-base leading-snug space-y-2 [&_p]:m-0 [&_strong]:font-bold',
+            titleColor
+          )}
+          dangerouslySetInnerHTML={{
+            __html: q.question.replace(
+              /<(?!\/?(?:p|strong|em|br)\b)[^>]*>/gi,
+              ''
+            ),
+          }}
+        />
+      ) : (
+        <h4 className={cn('text-sm md:text-base leading-snug', titleColor)}>
+          {q.question}
+        </h4>
+      )}
 
       {/* 1. Safe or Unsafe / True or False */}
       {(qType === 'safe-unsafe' || qType === 'true-false') && (

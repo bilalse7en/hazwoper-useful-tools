@@ -82,8 +82,32 @@ export function normalizeQuizQuestion(q, fallbackId = 'q1') {
     };
   }
 
+  // Normalize inline formatting: keep <strong> and <em>, strip all other HTML tags
+  const sanitizeInlineHtml = (html) =>
+    html
+      .replace(/<b(?:\s+[^>]*)?>/gi, '<strong>')
+      .replace(/<\/b>/gi, '</strong>')
+      .replace(/<strong(?:\s+[^>]*)?>/gi, '<strong>')
+      .replace(/<i(?:\s+[^>]*)?>/gi, '<em>')
+      .replace(/<\/i>/gi, '</em>')
+      .replace(/<em(?:\s+[^>]*)?>/gi, '<em>')
+      .replace(/<(?!\/?(?:strong|em)\b)[^>]*>/gi, '')
+      .replace(/<strong>\s*<\/strong>/gi, '')
+      .replace(/<em>\s*<\/em>/gi, '')
+      .trim();
+
   // Question stem extraction
-  let questionStem = (
+  let questionStem = sanitizeInlineHtml(
+    q.question || q.question_text || q.stem || q.text || q.title || ''
+  );
+
+  // Detect and extract trailing correct answer marker attached to question stem, e.g. "(A)", "[A]", "Answer: A"
+  let attachedQuestionAnswer = '';
+  const hasClosingP = /<\/p>\s*$/i.test(
+    (q.question || q.question_text || q.stem || q.text || q.title || '').trim()
+  );
+  // Note: sanitizeInlineHtml stripped <p>, so preserve <p> structure if multi-paragraph HTML was passed
+  const rawStemInput = (
     q.question ||
     q.question_text ||
     q.stem ||
@@ -91,20 +115,40 @@ export function normalizeQuizQuestion(q, fallbackId = 'q1') {
     q.title ||
     ''
   ).trim();
+  const hasParagraphTags = /<\/?p\b/i.test(rawStemInput);
+  if (hasParagraphTags) {
+    questionStem = rawStemInput
+      .replace(/<b(?:\s+[^>]*)?>/gi, '<strong>')
+      .replace(/<\/b>/gi, '</strong>')
+      .replace(/<strong(?:\s+[^>]*)?>/gi, '<strong>')
+      .replace(/<i(?:\s+[^>]*)?>/gi, '<em>')
+      .replace(/<\/i>/gi, '</em>')
+      .replace(/<em(?:\s+[^>]*)?>/gi, '<em>')
+      .replace(/<p(?:\s+[^>]*)?>/gi, '<p>')
+      .replace(/<(?!\/?(?:p|strong|em)\b)[^>]*>/gi, '')
+      .replace(/<strong>\s*<\/strong>/gi, '')
+      .replace(/<em>\s*<\/em>/gi, '')
+      .trim();
+  }
 
-  // Detect and extract trailing correct answer marker attached to question stem, e.g. "(A)", "[A]", "Answer: A"
-  let attachedQuestionAnswer = '';
-  const qAnsMatch = questionStem.match(
-    /(?:[\s\-_:–—]*(?:[\(\[]\s*(?:(?:correct\s*)?ans(?:wer)?[:\s]*)?([A-Ha-h])\s*[\)\]]|(?:(?:correct\s*)?ans(?:wer)?|key)[:\s]+([A-Ha-h]))[\s.:;?!]*)$/i
+  const stemForAnsMatch = hasClosingP
+    ? questionStem.replace(/<\/p>\s*$/i, '')
+    : questionStem;
+  const qAnsMatch = stemForAnsMatch.match(
+    /(?:[\s\-_:–—]*(?:<(?:strong|em)>)*\s*(?:[\(\[]\s*(?:(?:correct\s*)?ans(?:wer)?[:\s]*)?([A-Ha-h])\s*[\)\]]|(?:(?:correct\s*)?ans(?:wer)?|key)[:\s]+([A-Ha-h]))\s*(?:<\/(?:strong|em)>)*[\s.:;?!]*)$/i
   );
   if (qAnsMatch) {
     attachedQuestionAnswer = (qAnsMatch[1] || qAnsMatch[2]).toUpperCase();
-    const strippedStem = questionStem.slice(0, qAnsMatch.index).trim();
-    if (/\?[\s.:;?!]*$/.test(questionStem) && !strippedStem.endsWith('?')) {
-      questionStem = strippedStem + '?';
-    } else {
-      questionStem = strippedStem;
+    let strippedStem = stemForAnsMatch.slice(0, qAnsMatch.index).trim();
+    const plainStemBefore = stemForAnsMatch.replace(/<[^>]*>/g, '');
+    const plainStrippedAfter = strippedStem.replace(/<[^>]*>/g, '').trim();
+    if (
+      /\?[\s.:;?!]*$/.test(plainStemBefore) &&
+      !plainStrippedAfter.endsWith('?')
+    ) {
+      strippedStem = strippedStem + '?';
     }
+    questionStem = hasClosingP ? `${strippedStem}</p>` : strippedStem;
   }
 
   let rawOptions = Array.isArray(q.options) ? q.options : [];
@@ -316,9 +360,9 @@ export function parseQuizFromHtml(quizHtml, idPrefix = 'q') {
         if (!strippedText) return '';
         // Strip leading bullets, checkboxes, symbols WITHOUT eating words starting with 'O' or other letters
         const textWithoutBullets = stripLeadingBulletsAndSymbols(strippedText);
-        // Check if it already has a letter like A. or B)
+        // Check if it already has a letter like A. or B) — never match decimal numbers like 0.65 or 1.00
         const hasLetter =
-          /^(?:\(?([A-Ha-h0-9])\)?[.:\-–—]|(?:Option\s*([A-Ha-h0-9]))[:.\-–—]?)/i.test(
+          /^(?:\(?([A-Ha-h1-8])\)?(?:[.:\-–—](?!\d)|\))|(?:Option\s*([A-Ha-h1-8]))[:.\-–—]?)/i.test(
             textWithoutBullets
           );
         if (hasLetter) {
@@ -339,11 +383,26 @@ export function parseQuizFromHtml(quizHtml, idPrefix = 'q') {
     .replace(/<\/t[dh]>/gi, '\n')
     .replace(/<\/tr>/gi, '\n');
 
-  // Strip remaining HTML tags to work with text lines, while preserving line breaks
-  const rawLines = clean
+  // Preserve <strong> and <em> inline formatting while stripping all other tags
+  const sanitizeInlineHtml = (html) =>
+    html
+      .replace(/<b(?:\s+[^>]*)?>/gi, '<strong>')
+      .replace(/<\/b>/gi, '</strong>')
+      .replace(/<strong(?:\s+[^>]*)?>/gi, '<strong>')
+      .replace(/<i(?:\s+[^>]*)?>/gi, '<em>')
+      .replace(/<\/i>/gi, '</em>')
+      .replace(/<em(?:\s+[^>]*)?>/gi, '<em>')
+      .replace(/<(?!\/?(?:strong|em)\b)[^>]*>/gi, '')
+      .replace(/<strong>\s*<\/strong>/gi, '')
+      .replace(/<em>\s*<\/em>/gi, '')
+      .trim();
+
+  // Strip remaining HTML tags to work with text lines, while keeping inline bold/em HTML
+  const rawHtmlLines = clean
     .split('\n')
-    .map((l) => l.replace(/<[^>]*>/g, '').trim())
-    .filter(Boolean);
+    .map((l) => sanitizeInlineHtml(l))
+    .filter((l) => l.replace(/<[^>]*>/g, '').trim().length > 0);
+  const rawLines = rawHtmlLines.map((l) => l.replace(/<[^>]*>/g, '').trim());
 
   const questions = [];
   let currentQ = null;
@@ -352,7 +411,7 @@ export function parseQuizFromHtml(quizHtml, idPrefix = 'q') {
   const qStartRegex =
     /^(?:(?:Question|Quiz\s*Question|Q|Q\.)\s*(\d+)[:.\s-]*|(\d+)[.:)\-]\s+)(.*)/i;
   const optRegex =
-    /^(?:\(?([A-Ha-h0-9])\)?[.:\-–—]|\(?([A-Ha-h0-9])\)|(?:Option\s*([A-Ha-h0-9]))[:.\-–—]?)\s*(.*)/i;
+    /^(?:\(?([A-Ha-h1-8])\)?[.:\-–—](?!\d)|\(?([A-Ha-h1-8])\)|(?:Option\s*([A-Ha-h1-8]))[:.\-–—]?)\s*(.*)/i;
   const correctMarkerRegex =
     /\((?:correct|answer|key|✓|true)\)|\[(?:correct|answer|key|x|✓)\]|\*(?:correct)?/i;
   const separateAnswerRegex =
@@ -360,24 +419,61 @@ export function parseQuizFromHtml(quizHtml, idPrefix = 'q') {
   const explanationRegex =
     /^(?:Explanation|Rationale|Feedback|Note)[:\s]+(.*)/i;
 
-  function finalizeQuestion(q) {
-    if (!q || (!q.question && q.options.length === 0)) return;
+  function stripQuestionPrefixFromHtml(htmlLine) {
+    const m = htmlLine.match(
+      /^((?:\s*<(?:strong|em)>)*)\s*(?:(?:Question|Quiz\s*Question|Q|Q\.)\s*\d+[:.\s-]*|\d+[.:)\-]\s+)((?:\s*<\/(?:strong|em)>)*)\s*([\s\S]*)$/i
+    );
+    if (!m) return htmlLine.trim();
+    const openTags = m[1] || '';
+    const closeTags = m[2] || '';
+    const rest = (m[3] || '').trim();
+    if (!rest) return '';
+    if (openTags && !closeTags) {
+      return `${openTags.trim()}${rest}`;
+    }
+    return rest;
+  }
 
-    // Check if question stem has attached correct answer (e.g. (A), (B), [C], Answer: D)
-    if (q.question) {
-      const qAnsMatch = q.question.match(
-        /(?:[\s\-_:–—]*(?:[\(\[]\s*(?:(?:correct\s*)?ans(?:wer)?[:\s]*)?([A-Ha-h])\s*[\)\]]|(?:(?:correct\s*)?ans(?:wer)?|key)[:\s]+([A-Ha-h]))[\s.:;?!]*)$/i
+  function finalizeQuestion(q) {
+    const paragraphs = Array.isArray(q?.questionParagraphs)
+      ? q.questionParagraphs.filter((p) => p.replace(/<[^>]*>/g, '').trim())
+      : [];
+    if (!q || (paragraphs.length === 0 && q.options.length === 0)) return;
+
+    // Check if last question paragraph has attached correct answer (e.g. (A), (B), [C], Answer: D)
+    if (paragraphs.length > 0) {
+      const lastIdx = paragraphs.length - 1;
+      const lastHtml = paragraphs[lastIdx];
+      const qAnsMatch = lastHtml.match(
+        /(?:[\s\-_:–—]*(?:<(?:strong|em)>)*\s*(?:[\(\[]\s*(?:(?:correct\s*)?ans(?:wer)?[:\s]*)?([A-Ha-h])\s*[\)\]]|(?:(?:correct\s*)?ans(?:wer)?|key)[:\s]+([A-Ha-h]))\s*(?:<\/(?:strong|em)>)*[\s.:;?!]*)$/i
       );
       if (qAnsMatch) {
         const attachedLetter = (qAnsMatch[1] || qAnsMatch[2]).toUpperCase();
         q.correct_answer = attachedLetter;
         q.detectedCorrect = attachedLetter;
-        const stripped = q.question.slice(0, qAnsMatch.index).trim();
-        q.question =
-          /\?[\s.:;?!]*$/.test(q.question) && !stripped.endsWith('?')
-            ? stripped + '?'
-            : stripped;
+        let stripped = lastHtml.slice(0, qAnsMatch.index).trim();
+        const plainBefore = lastHtml.replace(/<[^>]*>/g, '');
+        const plainAfter = stripped.replace(/<[^>]*>/g, '').trim();
+        if (/\?[\s.:;?!]*$/.test(plainBefore) && !plainAfter.endsWith('?')) {
+          stripped += '?';
+        }
+        if (stripped.replace(/<[^>]*>/g, '').trim()) {
+          paragraphs[lastIdx] = stripped;
+        } else {
+          paragraphs.pop();
+        }
       }
+    }
+
+    // Preserve multi-paragraph structure and inline bold/em HTML when present;
+    // keep single plain-text paragraph as plain text for backward compatibility.
+    const hasRichFormatting = paragraphs.some((p) =>
+      /<\/?(?:strong|em)\b/i.test(p)
+    );
+    if (paragraphs.length > 1 || hasRichFormatting) {
+      q.question = paragraphs.map((p) => `<p>${p}</p>`).join('');
+    } else {
+      q.question = paragraphs[0] || '';
     }
 
     // Normalize option letters if options were numbered 1, 2, 3, 4
@@ -415,6 +511,7 @@ export function parseQuizFromHtml(quizHtml, idPrefix = 'q') {
 
   for (let i = 0; i < rawLines.length; i++) {
     const line = rawLines[i];
+    const htmlLine = rawHtmlLines[i];
 
     // Check if line is a question header like "Question 1" or "Question 1: What is..." or "1. What is..."
     const qMatch = line.match(qStartRegex);
@@ -424,11 +521,12 @@ export function parseQuizFromHtml(quizHtml, idPrefix = 'q') {
       }
 
       const qNum = qMatch[1] || qMatch[2];
-      let qText = qMatch[3] || '';
+      const qHtmlText = stripQuestionPrefixFromHtml(htmlLine);
 
       currentQ = {
         questionNumber: qNum,
-        question: qText,
+        question: '',
+        questionParagraphs: qHtmlText ? [qHtmlText] : [],
         options: [],
         correct_answer: '',
         explanation: '',
@@ -508,13 +606,9 @@ export function parseQuizFromHtml(quizHtml, idPrefix = 'q') {
       continue;
     }
 
-    // If we haven't encountered options yet, this line is part of the question stem
+    // If we haven't encountered options yet, this line is a paragraph of the question stem
     if (currentQ.options.length === 0) {
-      if (!currentQ.question) {
-        currentQ.question = line;
-      } else {
-        currentQ.question += ' ' + line;
-      }
+      currentQ.questionParagraphs.push(htmlLine);
     }
   }
 

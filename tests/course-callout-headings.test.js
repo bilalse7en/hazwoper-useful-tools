@@ -27,28 +27,31 @@ describe('Course Converter Callout Cards & Bold Heading Rules', () => {
     const normalized = normalizeHtmlContent(input, { stripImages: true });
     expect(normalized).not.toContain('<table');
     expect(normalized).not.toContain('<h3>');
+    expect(normalized).toContain('data-variant="key-principle"');
     expect(normalized).toContain('KEY PRINCIPLE');
-    expect(normalized).toContain('1780575681/Star.webp');
+    expect(normalized).toContain('data-variant="why-it-matters"');
     expect(normalized).toContain('WHY IT MATTERS');
-    expect(normalized).toContain('1780906289/Bulb.webp');
+    expect(normalized).toContain('data-variant="pause-to-consider"');
     expect(normalized).toContain('PAUSE TO CONSIDER');
-    expect(normalized).toContain('1781259680/Question-Mark.webp');
+    expect(normalized).toContain('data-variant="hazard"');
     expect(normalized).toContain('HAZARD');
-    expect(normalized).toContain('1780574283/Fire.webp');
+    expect(normalized).toContain('data-variant="safety-note"');
     expect(normalized).toContain('SAFETY NOTE');
-    expect(normalized).toContain('1780574282/Shield.webp');
+    expect(normalized).toContain('data-variant="watch-out-for"');
     expect(normalized).toContain('WATCH OUT FOR');
-    expect(normalized).toContain('1780575104/Warning-Sign.webp');
+    expect(normalized).toContain('<p class="leading-relaxed">');
 
     // Purging random classes must preserve these 6 Tailwind callout cards intact
     const purged = purgeRandomClassesAndStyles(normalized, {
       stripImages: true,
     });
-    expect(purged).toContain('border-[#ffc900] bg-[#fffdd8]');
-    expect(purged).toContain('border-[#276749] bg-[#e6f9ec]');
-    expect(purged).toContain('border-[#0d5ea6] bg-[#dbe5ef]');
-    expect(purged).toContain('border-[#e53e3e] bg-[#ffe5e5]');
-    expect(purged).toContain('border-[#d35400] bg-[#ffefdb]');
+    expect(purged).toContain('border-blue-500 bg-blue-50');
+    expect(purged).toContain('border-emerald-500 bg-emerald-50');
+    expect(purged).toContain('border-purple-500 bg-purple-50');
+    expect(purged).toContain('border-rose-500 bg-rose-50');
+    expect(purged).toContain('border-slate-400 bg-slate-100');
+    expect(purged).toContain('border-amber-500 bg-amber-50');
+    expect(purged).toContain('<svg ');
   });
 
   it('never turns bold text inside <th> into <h3> and converts <th><h3> to <th><p>', () => {

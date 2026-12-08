@@ -21,65 +21,59 @@
  * Exact Tailwind Callout Box Designs (6 types)
  */
 export const CALLOUT_DESIGNS = {
-  HAZARD: {
-    title: 'HAZARD',
-    borderBg: 'border-[#e53e3e] bg-[#ffe5e5]',
-    iconBg: 'bg-[#e53e3e]',
-    iconUrl:
-      'https://media.hazwoper-osha.com/wp-content/uploads/2026/06/1780574283/Fire.webp',
-    iconAlt: 'Fire Icon',
-    iconClass: 'h-[30px] w-[30px] object-contain brightness-0 invert',
-    titleColor: 'text-[#c53030]',
-  },
-  'SAFETY NOTE': {
-    title: 'SAFETY NOTE',
-    borderBg: 'border-[#0d5ea6] bg-[#dbe5ef]',
-    iconBg: 'bg-[#0d5ea6]',
-    iconUrl:
-      'https://media.hazwoper-osha.com/wp-content/uploads/2026/06/1780574282/Shield.webp',
-    iconAlt: 'Shield Icon',
-    iconClass: 'h-[30px] w-[30px] object-contain brightness-0 invert',
-    titleColor: 'text-[#123b66]',
-  },
-  'WHY IT MATTERS': {
-    title: 'WHY IT MATTERS',
-    borderBg: 'border-[#276749] bg-[#e6f9ec]',
-    iconBg: 'bg-[#276749]',
-    iconUrl:
-      'https://media.hazwoper-osha.com/wp-content/uploads/2026/06/1780906289/Bulb.webp',
-    iconAlt: 'Bulb Icon',
-    iconClass: 'h-[45px] w-[55px] object-contain brightness-0 invert',
-    titleColor: 'text-[#276749]',
+  'KEY PRINCIPLE': {
+    title: 'KEY PRINCIPLE',
+    variant: 'key-principle',
+    cardClass:
+      'border-blue-500 bg-blue-50 text-blue-900 dark:border-blue-400 dark:bg-blue-950/40 dark:text-blue-200',
+    iconColorClass: 'text-blue-500 dark:text-blue-400',
+    svgInner:
+      '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"></path>',
   },
   'PAUSE TO CONSIDER': {
     title: 'PAUSE TO CONSIDER',
-    borderBg: 'border-[#0d5ea6] bg-[#dbe5ef]',
-    iconBg: 'bg-[#0d5ea6]',
-    iconUrl:
-      'https://media.hazwoper-osha.com/wp-content/uploads/2026/06/1781259680/Question-Mark.webp',
-    iconAlt: 'Question Mark Icon',
-    iconClass: 'h-[30px] w-[30px] object-contain brightness-0 invert',
-    titleColor: 'text-[#123b66]',
+    variant: 'pause-to-consider',
+    cardClass:
+      'border-purple-500 bg-purple-50 text-purple-900 dark:border-purple-400 dark:bg-purple-950/40 dark:text-purple-200',
+    iconColorClass: 'text-purple-500 dark:text-purple-400',
+    svgInner:
+      '<circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><path d="M12 17h.01"></path>',
+  },
+  'WHY IT MATTERS': {
+    title: 'WHY IT MATTERS',
+    variant: 'why-it-matters',
+    cardClass:
+      'border-emerald-500 bg-emerald-50 text-emerald-900 dark:border-emerald-400 dark:bg-emerald-950/40 dark:text-emerald-200',
+    iconColorClass: 'text-emerald-500 dark:text-emerald-400',
+    svgInner:
+      '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"></path><path d="M9 18h6"></path><path d="M10 22h4"></path>',
   },
   'WATCH OUT FOR': {
     title: 'WATCH OUT FOR',
-    borderBg: 'border-[#d35400] bg-[#ffefdb]',
-    iconBg: 'bg-[#d35400]',
-    iconUrl:
-      'https://media.hazwoper-osha.com/wp-content/uploads/2026/06/1780575104/Warning-Sign.webp',
-    iconAlt: 'Warning Sign Icon',
-    iconClass: 'h-[30px] w-[30px] object-contain brightness-0 invert',
-    titleColor: 'text-[#ca4603]',
+    variant: 'watch-out-for',
+    cardClass:
+      'border-amber-500 bg-amber-50 text-amber-900 dark:border-amber-400 dark:bg-amber-950/40 dark:text-amber-200',
+    iconColorClass: 'text-amber-500 dark:text-amber-400',
+    svgInner:
+      '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path>',
   },
-  'KEY PRINCIPLE': {
-    title: 'KEY PRINCIPLE',
-    borderBg: 'border-[#ffc900] bg-[#fffdd8]',
-    iconBg: 'bg-[#ffc900]',
-    iconUrl:
-      'https://media.hazwoper-osha.com/wp-content/uploads/2026/06/1780575681/Star.webp',
-    iconAlt: 'Star Icon',
-    iconClass: 'h-[30px] w-[30px] object-contain brightness-0 invert',
-    titleColor: 'text-[#b7791f]',
+  'SAFETY NOTE': {
+    title: 'SAFETY NOTE',
+    variant: 'safety-note',
+    cardClass:
+      'border-slate-400 bg-slate-100 text-slate-800 dark:border-slate-400 dark:bg-slate-800/60 dark:text-slate-200',
+    iconColorClass: 'text-slate-500 dark:text-slate-400',
+    svgInner:
+      '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path>',
+  },
+  HAZARD: {
+    title: 'HAZARD',
+    variant: 'hazard',
+    cardClass:
+      'border-rose-500 bg-rose-50 text-rose-900 dark:border-rose-400 dark:bg-rose-950/40 dark:text-rose-200',
+    iconColorClass: 'text-rose-500 dark:text-rose-400',
+    svgInner:
+      '<path d="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4"></path>',
   },
 };
 
@@ -89,11 +83,15 @@ export function buildCalloutCardHtml(typeKey, bodyHtml) {
   const cfg = CALLOUT_DESIGNS[typeKey];
   if (!cfg) return bodyHtml;
   const trimmed = (bodyHtml || '').trim();
-  const formattedBody = /^<(?:p|ul|ol)\b/i.test(trimmed)
-    ? trimmed
-    : `<p>${trimmed}</p>`;
+  const withBodyClass = trimmed.replace(
+    /<p(?:\s+[^>]*)?>/gi,
+    '<p class="leading-relaxed">'
+  );
+  const formattedBody = /^<(?:p|ul|ol)\b/i.test(withBodyClass)
+    ? withBodyClass
+    : `<p class="leading-relaxed">${withBodyClass}</p>`;
 
-  return `<div class="my-5 flex items-stretch overflow-hidden rounded-[5px] border ${cfg.borderBg} font-[Arial,sans-serif]"><div class="flex w-[60px] min-w-[60px] items-center justify-center ${cfg.iconBg} p-3"><img src="${cfg.iconUrl}" alt="${cfg.iconAlt}" class="${cfg.iconClass}"></div><div class="flex-1 p-3 px-4"><div class="m-0 text-[18px] font-bold uppercase tracking-[3px] ${cfg.titleColor}">${cfg.title}</div><div class="m-0 text-[16px] leading-[1.5] text-[#444]">${formattedBody}</div></div></div>`;
+  return `<div data-variant="${cfg.variant}" data-callout="" class="my-3 flex items-center gap-3.5 rounded-lg border-l-4 py-4 pr-4 pl-4 ${cfg.cardClass}"><span data-callout-icon="" contenteditable="false" class="flex shrink-0 items-center justify-center select-none ${cfg.iconColorClass}"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-8" aria-hidden="true">${cfg.svgInner}</svg></span><div data-callout-body="" class="min-w-0 flex-1"><p class="leading-relaxed text-xs font-bold uppercase tracking-wider mb-1"><strong class="font-bold">${cfg.title}</strong></p>${formattedBody}</div></div>`;
 }
 
 /**
@@ -161,14 +159,18 @@ export function convertCalloutTablesToTailwind(rawHtml) {
             cleanedCell = extraCells.join(' ');
           }
 
-          // Ensure clean <p> tags inside body without random classes/styles/h3
+          // Ensure clean <p class="leading-relaxed"> tags inside body without random classes/styles/h3
           cleanedCell = cleanedCell
-            .replace(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi, '<p>$1</p>')
+            .replace(
+              /<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi,
+              '<p class="leading-relaxed">$1</p>'
+            )
             .replace(/\s*(?:class|style)=(?:"[^"]*"|'[^']*')/gi, '')
+            .replace(/<p(?:\s+[^>]*)?>/gi, '<p class="leading-relaxed">')
             .trim();
 
           if (cleanedCell && !/^<(?:p|ul|ol)\b/i.test(cleanedCell)) {
-            cleanedCell = `<p>${cleanedCell}</p>`;
+            cleanedCell = `<p class="leading-relaxed">${cleanedCell}</p>`;
           }
           bodyInner = cleanedCell;
           break;
@@ -187,22 +189,23 @@ export function convertCalloutTablesToTailwind(rawHtml) {
  */
 function maskCalloutCards(html) {
   const blocks = [];
-  const markerPrefix =
-    'my-5 flex items-stretch overflow-hidden rounded-[5px] border';
+  const calloutStartRegex =
+    /<div\b[^>]*\bdata-callout(?:=""|="[^"]*")?[^>]*>/gi;
   let result = '';
   let idx = 0;
 
   while (idx < html.length) {
-    const startIdx = html.indexOf(`<div class="${markerPrefix}`, idx);
-    if (startIdx === -1) {
+    calloutStartRegex.lastIndex = idx;
+    const startMatch = calloutStartRegex.exec(html);
+    if (!startMatch) {
       result += html.slice(idx);
       break;
     }
+    const startIdx = startMatch.index;
     result += html.slice(idx, startIdx);
 
     // Find matching closing </div> by counting nested div tags
     let depth = 0;
-    let pos = startIdx;
     let endIdx = -1;
     const tagRegex = /<\/?div\b[^>]*>/gi;
     tagRegex.lastIndex = startIdx;
@@ -217,7 +220,6 @@ function maskCalloutCards(html) {
         endIdx = match.index + match[0].length;
         break;
       }
-      pos = tagRegex.lastIndex;
     }
 
     if (endIdx === -1) {

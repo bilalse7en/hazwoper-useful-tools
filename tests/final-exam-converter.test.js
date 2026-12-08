@@ -444,4 +444,59 @@ Explanation: Lesson 5 explains that the form identifies the organization by NPI 
       (initialQCount - 1) * 60
     );
   });
+
+  it('preserves multi-paragraph questions, bold formatting, and decimal numbers in options (e.g. 0.65 m, 1.00 m, 3.05 m)', () => {
+    const htmlWithParagraphsBoldAndDecimals = `
+      <p>Final Exam</p>
+      <p>Question 8</p>
+      <p>A trained line-clearance tree trimmer is clearing limbs near a 69 kV subtransmission line. The exposure is phase-to-ground, and the crew is working at low elevation.</p>
+      <p>As per OSHA Table R-6, what is the <strong>minimum approach distance</strong>? (B)</p>
+      <ol>
+        <li>0.65 m (2.14 ft)</li>
+        <li>1.00 m (3.29 ft)</li>
+        <li>0.77 m (2.53 ft)</li>
+        <li>3.05 m (10 ft)</li>
+      </ol>
+      <p>Question 9</p>
+      <p>Second question with <b>bold text</b> and explicit A-D options. (A)</p>
+      <p>A. 0.65 m (2.14 ft)</p>
+      <p>B. 1.00 m (3.29 ft)</p>
+      <p>C. 0.77 m (2.53 ft)</p>
+      <p>D. 3.05 m (10 ft)</p>
+    `;
+
+    const exam = parseFinalExamFromTextOrHtml(
+      htmlWithParagraphsBoldAndDecimals
+    );
+    expect(exam.questions).toHaveLength(2);
+
+    const q8 = exam.questions[0];
+    expect(q8.question).toBe(
+      '<p>A trained line-clearance tree trimmer is clearing limbs near a 69 kV subtransmission line. The exposure is phase-to-ground, and the crew is working at low elevation.</p><p>As per OSHA Table R-6, what is the <strong>minimum approach distance</strong>?</p>'
+    );
+    expect(q8.question_text).toBe(q8.question);
+    expect(q8.question).not.toContain('(B)');
+    expect(q8.question).not.toContain('Question 8');
+    expect(q8.correct_answer).toBe('B');
+    expect(q8.options.map((o) => o.label)).toEqual([
+      '0.65 m (2.14 ft)',
+      '1.00 m (3.29 ft)',
+      '0.77 m (2.53 ft)',
+      '3.05 m (10 ft)',
+    ]);
+    expect(q8.options[1].is_correct).toBe(true);
+    expect(q8.options[0].is_correct).toBe(false);
+
+    const q9 = exam.questions[1];
+    expect(q9.question).toBe(
+      '<p>Second question with <strong>bold text</strong> and explicit A-D options.</p>'
+    );
+    expect(q9.correct_answer).toBe('A');
+    expect(q9.options.map((o) => o.label)).toEqual([
+      '0.65 m (2.14 ft)',
+      '1.00 m (3.29 ft)',
+      '0.77 m (2.53 ft)',
+      '3.05 m (10 ft)',
+    ]);
+  });
 });
