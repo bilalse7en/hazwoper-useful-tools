@@ -84,6 +84,39 @@ export function resolveRegulationUrl(title) {
     return 'https://dtsc.ca.gov/';
   }
 
+  // 8. Federal DOT / EPA 49 CFR & 40 CFR (eCFR)
+  const cfrSectionMatch = str.match(
+    /(49|40)\s*CFR\s*(?:Section|Sec\.?|§)\s*(\d+\.\d+[a-z]?)/i
+  );
+  if (cfrSectionMatch) {
+    return `https://www.ecfr.gov/current/title-${cfrSectionMatch[1]}/section-${cfrSectionMatch[2]}`;
+  }
+
+  const cfrSubpartMatch = str.match(
+    /(49|40)\s*CFR\s*Parts?\s*(\d+)(?:[–-]\d+)?\s*Subpart\s*([A-Z0-9]+)/i
+  );
+  if (cfrSubpartMatch) {
+    return `https://www.ecfr.gov/current/title-${cfrSubpartMatch[1]}/part-${cfrSubpartMatch[2]}/subpart-${cfrSubpartMatch[3].toUpperCase()}`;
+  }
+
+  const cfrPartMatch = str.match(/(49|40)\s*CFR\s*Parts?\s*(\d+)/i);
+  if (cfrPartMatch) {
+    return `https://www.ecfr.gov/current/title-${cfrPartMatch[1]}/part-${cfrPartMatch[2]}`;
+  }
+
+  if (/\bTitle\s*49\b|49\s*CFR\s*Hazardous\s*Materials/i.test(str)) {
+    return 'https://www.ecfr.gov/current/title-49';
+  }
+
+  if (/\bTitle\s*40\b/i.test(str)) {
+    return 'https://www.ecfr.gov/current/title-40';
+  }
+
+  // 9. DHS NTAS
+  if (/\bNTAS\b|National\s+Terrorism\s+Advisory/i.test(str)) {
+    return 'https://www.dhs.gov/national-terrorism-advisory-system';
+  }
+
   return '';
 }
 
@@ -101,11 +134,13 @@ export function parseHyperlinkFormula(formulaStr, worksheet = null) {
 
   const inner = match[1].trim();
 
-  // Parse arguments handling double and single quotes
+  // Parse top-level arguments handling quotes, parentheses, and curly braces
   const args = [];
   let current = '';
   let inDoubleQuote = false;
   let inSingleQuote = false;
+  let parenDepth = 0;
+  let braceDepth = 0;
 
   for (let i = 0; i < inner.length; i++) {
     const ch = inner[i];
@@ -120,12 +155,19 @@ export function parseHyperlinkFormula(formulaStr, worksheet = null) {
       }
     } else if (ch === "'" && !inDoubleQuote) {
       inSingleQuote = !inSingleQuote;
-    } else if ((ch === ',' || ch === ';') && !inDoubleQuote && !inSingleQuote) {
-      args.push(current.trim());
-      current = '';
-    } else {
-      current += ch;
+    } else if (!inDoubleQuote && !inSingleQuote) {
+      if (ch === '(') parenDepth++;
+      else if (ch === ')' && parenDepth > 0) parenDepth--;
+      else if (ch === '{') braceDepth++;
+      else if (ch === '}' && braceDepth > 0) braceDepth--;
+
+      if ((ch === ',' || ch === ';') && parenDepth === 0 && braceDepth === 0) {
+        args.push(current.trim());
+        current = '';
+        continue;
+      }
     }
+    current += ch;
   }
   if (current) args.push(current.trim());
 
@@ -145,6 +187,20 @@ export function parseHyperlinkFormula(formulaStr, worksheet = null) {
 
   let url = cleanArg(args[0]);
   let label = args[1] !== undefined ? cleanArg(args[1]) : '';
+
+  // Unwrap Google Sheets / Excel wrappers like INDEX({"https://..."}, 1)
+  if (url && !/^https?:\/\//i.test(url)) {
+    const embeddedUrlMatch = url.match(/https?:\/\/[^\s"'}\]),;]+/i);
+    if (embeddedUrlMatch) {
+      url = embeddedUrlMatch[0];
+    }
+  }
+  if (label && /^INDEX\s*\(/i.test(label)) {
+    const embeddedLabelMatch = label.match(/["']([^"']+)["']/);
+    if (embeddedLabelMatch) {
+      label = embeddedLabelMatch[1];
+    }
+  }
 
   // If url is a cell address like A1, lookup in worksheet
   if (
@@ -399,7 +455,40 @@ export async function processResourceFile(file, manualGlossaryLink = '') {
           cellFormula: true,
           cellNF: true,
         });
-        const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+        const sheetsToProcess = [];
+        for (const name of workbook.SheetNames) {
+          const ws = workbook.Sheets[name];
+          if (!ws) continue;
+          const range = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']) : null;
+          let hasResHdr = false;
+          if (range) {
+            const maxR = Math.min(range.e.r, 100);
+            for (let r = range.s.r; r <= maxR && !hasResHdr; r++) {
+              for (let c = range.s.c; c <= range.e.c; c++) {
+                const cell = ws[XLSX.utils.encode_cell({ r, c })];
+                const txt = cell
+                  ? String(cell.w || cell.v || '').toLowerCase()
+                  : '';
+                if (
+                  txt.includes('pdf') ||
+                  txt.includes('link') ||
+                  txt.includes('resource')
+                ) {
+                  hasResHdr = true;
+                  break;
+                }
+              }
+            }
+          }
+          if (hasResHdr) sheetsToProcess.push({ name, ws });
+        }
+
+        const targetSheet =
+          sheetsToProcess.length > 0
+            ? sheetsToProcess[0].ws
+            : workbook.Sheets[workbook.SheetNames[0]];
+
+        const worksheet = targetSheet;
         let mergedCells = {};
 
         if (worksheet['!merges']) {
@@ -535,47 +624,82 @@ export function processSheet(
     rows.push(rowData);
   }
 
-  const headerRow = rows.find((row) =>
-    row.some(
-      (cell) =>
-        cell &&
-        typeof (cell.v || cell.w) === 'string' &&
-        String(cell.v || cell.w)
-          .toLowerCase()
-          .includes('title')
-    )
-  );
-  const headerIndex = headerRow ? rows.indexOf(headerRow) : 0;
+  function detectHeaderCols(row) {
+    const hdrs = row.map((cell) => {
+      if (!cell) return '';
+      const val = cell.w !== undefined && cell.w !== null ? cell.w : cell.v;
+      return val ? String(val).trim().toLowerCase() : '';
+    });
+    let modCol = hdrs.findIndex((h) => h.includes('module'));
+    if (modCol === -1) {
+      modCol = hdrs.findIndex(
+        (h) => h.includes('lesson') && !h.includes('source')
+      );
+    }
+    const tCol = hdrs.findIndex((h) => h.includes('title'));
+    const pCol = hdrs.findIndex((h) => h.includes('pdf'));
+    const lCol = hdrs.findIndex((h) => h.includes('link'));
+    return {
+      headers: hdrs,
+      moduleCol: modCol,
+      titleCol: tCol,
+      pdfCol: pCol,
+      linkCol: lCol,
+      hasResourceCols: pCol !== -1 || lCol !== -1,
+    };
+  }
 
-  const headers = rows[headerIndex].map((cell) => {
-    if (!cell) return '';
-    const val = cell.w !== undefined && cell.w !== null ? cell.w : cell.v;
-    return val ? String(val).trim().toLowerCase() : '';
+  // Prefer header row with BOTH Title AND (PDFs or Links); fallback to first Title row
+  let headerIndex = rows.findIndex((row) => {
+    const info = detectHeaderCols(row);
+    return info.titleCol !== -1 && info.hasResourceCols;
   });
-
-  let moduleCol = headers.findIndex((h) => h.includes('module'));
-  if (moduleCol === -1) {
-    moduleCol = headers.findIndex(
-      (h) => h.includes('lesson') && !h.includes('source')
+  if (headerIndex === -1) {
+    headerIndex = rows.findIndex(
+      (row) => detectHeaderCols(row).titleCol !== -1
     );
   }
-  const titleCol = headers.findIndex((h) => h.includes('title'));
-  const pdfCol = headers.findIndex((h) => h.includes('pdf'));
-  const linkCol = headers.findIndex((h) => h.includes('link'));
+  if (headerIndex === -1) headerIndex = 0;
 
+  let { headers, moduleCol, titleCol, pdfCol, linkCol } = detectHeaderCols(
+    rows[headerIndex]
+  );
+
+  const hasNonResourceCols = headers.some(
+    (h) => h.includes('animation') || h.includes('source')
+  );
   let titleIndex = -1 === titleCol ? 1 : titleCol;
-  let pdfIndex = -1 === pdfCol ? 2 : pdfCol;
-  let linkIndex = -1 === linkCol ? 3 : linkCol;
+  let pdfIndex = pdfCol !== -1 ? pdfCol : hasNonResourceCols ? -1 : 2;
+  let linkIndex = linkCol !== -1 ? linkCol : hasNonResourceCols ? -1 : 3;
 
   const dataRows = rows.slice(headerIndex + 1);
   const resources = [];
   const resourceMap = {};
   let currentModule = '';
+  let hasExplicitModuleRows = false;
   let currentTitle = '';
   let glossaryLink = '';
 
   for (let i = 0; i < dataRows.length; i++) {
     const row = dataRows[i];
+
+    // Re-map columns if a stacked second table header appears
+    const maybeHdr = detectHeaderCols(row);
+    if (maybeHdr.titleCol !== -1 && maybeHdr.hasResourceCols) {
+      headers = maybeHdr.headers;
+      moduleCol = maybeHdr.moduleCol;
+      titleCol = maybeHdr.titleCol;
+      pdfCol = maybeHdr.pdfCol;
+      linkCol = maybeHdr.linkCol;
+      titleIndex = titleCol;
+      pdfIndex = pdfCol !== -1 ? pdfCol : 2;
+      linkIndex = linkCol !== -1 ? linkCol : 3;
+      currentModule = '';
+      hasExplicitModuleRows = false;
+      currentTitle = '';
+      continue;
+    }
+
     const moduleCell =
       moduleCol >= 0 && row[moduleCol]
         ? normCell(row[moduleCol], worksheet).text
@@ -611,7 +735,32 @@ export function processSheet(
         ? normCell(row[titleIndex], worksheet).text
         : '';
 
+    // Check for merged Module N: ... banner in ANY column of the row
+    if (!pdfs.length && !links.length && !/^\d+$/.test(moduleCell.trim())) {
+      let bannerText = '';
+      for (let c = 0; c < row.length; c++) {
+        if (!row[c]) continue;
+        const txt = normCell(row[c], worksheet).text.trim();
+        if (/^Module\s*\d+\s*:/i.test(txt)) {
+          bannerText = txt;
+          break;
+        }
+      }
+      if (bannerText) {
+        currentModule = bannerText;
+        hasExplicitModuleRows = true;
+        currentTitle = '';
+        continue;
+      }
+    }
+
     if (!(moduleCell || titleCell || pdfs.length || links.length)) continue;
+
+    // Skip Lesson 0 (Introduction)
+    if (moduleCell.trim() === '0') {
+      currentTitle = '';
+      continue;
+    }
 
     // Check for glossary indicators
     if (
@@ -622,12 +771,17 @@ export function processSheet(
       continue;
     }
 
-    // Format module label if numeric or lesson
+    // Format module/lesson label if numeric or lesson
+    let lessonPrefix = '';
     if (moduleCell) {
       if (/^\d+$/.test(moduleCell.trim())) {
         const headerName = headers[moduleCol] || '';
         const prefix = headerName.includes('lesson') ? 'Lesson' : 'Module';
-        currentModule = `${prefix} ${moduleCell.trim()}`;
+        if (hasExplicitModuleRows && prefix === 'Lesson') {
+          lessonPrefix = `Lesson ${moduleCell.trim()}`;
+        } else {
+          currentModule = `${prefix} ${moduleCell.trim()}`;
+        }
       } else {
         currentModule = moduleCell.trim();
       }
@@ -655,7 +809,10 @@ export function processSheet(
             .trim();
         }
       }
-      currentTitle = titleCell;
+      currentTitle =
+        lessonPrefix && !/^Lesson\s*\d+/i.test(titleCell)
+          ? `${lessonPrefix}: ${titleCell}`
+          : titleCell;
       const resourceKey = (currentModule || '') + '||' + currentTitle;
       if (!resourceMap[resourceKey]) {
         const resource = {
@@ -738,7 +895,14 @@ function generateResourceHTML(glossaryLink, resources) {
         .toLowerCase()
         .includes('hazwoper-useful-tools.vercel.app');
       const linkRel = isInternalLink ? '' : ' rel="noopener noreferrer"';
-      list += `    <li><i class="fa fa-link text-blue-600 me-2"></i><a href="${linkUrl}" target="_blank"${linkRel} class="text-blue-600 hover:underline">${linkDisplay(link)}</a></li>\n`;
+      const isPdfItem =
+        /\.pdf(?:[?#]|$)/i.test(linkUrl) ||
+        /\(pdf\)\s*$|\.pdf\s*$/i.test(link.text);
+      if (isPdfItem) {
+        list += `    <li><i class="fa fa-file-pdf text-red-600 me-2"></i><a href="${linkUrl}" target="_blank"${linkRel} class="ml-1 text-red-600 hover:underline">${linkDisplay(link)}</a></li>\n`;
+      } else {
+        list += `    <li><i class="fa fa-link text-blue-600 me-2"></i><a href="${linkUrl}" target="_blank"${linkRel} class="text-blue-600 hover:underline">${linkDisplay(link)}</a></li>\n`;
+      }
     }
     for (const pdf of resource.pdfs) {
       if (!pdf.text) continue;

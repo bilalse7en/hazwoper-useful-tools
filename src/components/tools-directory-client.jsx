@@ -4,6 +4,7 @@ import { useState, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import Link from 'next/link';
 import { toolIdToSlug, toolInfo } from '@/lib/seo';
+import { useAuth } from '@/components/auth-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -61,14 +62,21 @@ const categoryItems = [
 export function ToolsDirectoryClient() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
+  const { toolAdminVisibility } = useAuth();
 
   const allTools = useMemo(() => {
-    return Object.entries(toolIdToSlug).map(([id, slug]) => ({
-      id,
-      slug,
-      ...toolInfo[slug],
-    }));
-  }, []);
+    return Object.entries(toolIdToSlug)
+      .map(([id, slug]) => ({
+        id,
+        slug,
+        ...toolInfo[slug],
+      }))
+      .filter(
+        (t) =>
+          toolAdminVisibility?.[t.slug] !== false &&
+          toolAdminVisibility?.[t.id] !== false
+      );
+  }, [toolAdminVisibility]);
 
   const filteredTools = useMemo(() => {
     return allTools.filter((tool) => {

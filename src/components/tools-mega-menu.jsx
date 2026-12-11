@@ -36,6 +36,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useAuth } from '@/components/auth-provider';
 
 export const TOOLS_DIRECTORY = [
   {
@@ -273,6 +274,7 @@ export function ToolsMegaMenu({ isOpen, onClose }) {
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef(null);
   const router = useRouter();
+  const { toolAdminVisibility } = useAuth();
 
   useEffect(() => {
     if (isOpen) {
@@ -298,22 +300,24 @@ export function ToolsMegaMenu({ isOpen, onClose }) {
   }, [isOpen, onClose]);
 
   const filteredCategories = useMemo(() => {
-    if (!searchQuery.trim()) return TOOLS_DIRECTORY;
     const q = searchQuery.toLowerCase().trim();
 
     return TOOLS_DIRECTORY.map((category) => {
-      const matchingTools = category.tools.filter(
-        (tool) =>
+      const visibleTools = category.tools.filter((tool) => {
+        if (toolAdminVisibility?.[tool.id] === false) return false;
+        if (!q) return true;
+        return (
           tool.name.toLowerCase().includes(q) ||
           tool.description.toLowerCase().includes(q) ||
           tool.badge?.toLowerCase().includes(q)
-      );
+        );
+      });
       return {
         ...category,
-        tools: matchingTools,
+        tools: visibleTools,
       };
     }).filter((category) => category.tools.length > 0);
-  }, [searchQuery]);
+  }, [searchQuery, toolAdminVisibility]);
 
   const totalMatchingTools = useMemo(() => {
     return filteredCategories.reduce((sum, cat) => sum + cat.tools.length, 0);

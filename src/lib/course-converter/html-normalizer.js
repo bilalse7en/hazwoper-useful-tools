@@ -745,7 +745,7 @@ export function normalizeHtmlContent(rawHtml, options = {}) {
   );
 
   // 15. In-content images formatting: <p class="text-center"><img src="..." class="w-75" alt="Topic Image" /></p>
-  if (!stripImages) {
+  if (!stripImages && !preserveTailwind) {
     html = html.replace(
       /<img\s+[^>]*src=(["'])(.*?)\1[^>]*>/gi,
       (m, q, src) => `<img src="${src}" class="w-75" alt="Topic Image" />`

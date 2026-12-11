@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { toolInfo, toolIdToSlug } from '@/lib/seo';
+import { useAuth } from '@/components/auth-provider';
 import { isLowEnd } from '@/lib/utils';
 
 const LOGO_SRC =
@@ -203,20 +204,27 @@ export function WelcomeScroll({ onComplete }) {
   const [introCountdown, setIntroCountdown] = useState(3);
   const [introUnlocked, setIntroUnlocked] = useState(false);
   const scrollRef = useRef(null);
+  const { toolAdminVisibility } = useAuth();
 
   const welcomeText = 'Welcome to All Useful Tools';
 
   /* build tools array from shared SEO data */
   const tools = useMemo(() => {
-    return Object.entries(toolIdToSlug).map(([id, slug]) => ({
-      id,
-      slug,
-      ...toolInfo[slug],
-      Icon: iconMap[slug] || Layout,
-      gradient: gradientMap[slug] || 'from-blue-500 to-cyan-400',
-      glow: glowMap[slug] || 'shadow-blue-500/25',
-    }));
-  }, []);
+    return Object.entries(toolIdToSlug)
+      .map(([id, slug]) => ({
+        id,
+        slug,
+        ...toolInfo[slug],
+        Icon: iconMap[slug] || Layout,
+        gradient: gradientMap[slug] || 'from-blue-500 to-cyan-400',
+        glow: glowMap[slug] || 'shadow-blue-500/25',
+      }))
+      .filter(
+        (t) =>
+          toolAdminVisibility?.[t.slug] !== false &&
+          toolAdminVisibility?.[t.id] !== false
+      );
+  }, [toolAdminVisibility]);
 
   /* ── 3-SECOND INITIAL INTRO TIMER ───────────────────────── */
   useEffect(() => {

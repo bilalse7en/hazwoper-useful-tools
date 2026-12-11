@@ -12,9 +12,11 @@ export * from './validator.js';
 export * from './folder-converter.js';
 export * from './course-manager.js';
 export * from './pptx-parser.js';
+export * from './scorm-parser.js';
 
 import { parseDocxDocument, parsePdfDocument } from './doc-parser.js';
 import { convertPptxToCourseJson } from './pptx-parser.js';
+import { convertScormToCourseJson } from './scorm-parser.js';
 import { buildCourseJson } from './schema-builder.js';
 import { validateCourseJson } from './validator.js';
 
@@ -28,11 +30,16 @@ import { validateCourseJson } from './validator.js';
 export async function convertDocumentToCourseJson(buffer, options = {}) {
   const fileName = options.fileName || 'document.docx';
   const isPpt = /\.(pptx|ppt)$/i.test(fileName);
+  const isScorm = /\.zip$/i.test(fileName);
   const isPdf = /\.pdf$/i.test(fileName);
   const mode = options.mode || 'A';
 
   if (isPpt) {
     return await convertPptxToCourseJson(buffer, options);
+  }
+
+  if (isScorm) {
+    return await convertScormToCourseJson(buffer, options);
   }
 
   let parsedData;

@@ -200,7 +200,7 @@ export function AppSidebar({
   const currentNavGroups = adminMode ? adminNavGroups : navGroups;
 
   const isItemVisible = (itemId) => {
-    if (adminMode && toolAdminVisibility) {
+    if (toolAdminVisibility) {
       if (toolAdminVisibility[itemId] === false) return false;
       // Support mapped tool slug/id resolution
       const slugMap = {

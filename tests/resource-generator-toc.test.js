@@ -44,6 +44,14 @@ describe('Resource Generator with Formula Links', () => {
     const r2 = parseHyperlinkFormula(f2);
     expect(r2.url).toBe('https://example.com/test.pdf');
     expect(r2.label).toBe('Test PDF');
+
+    const f3 =
+      '=HYPERLINK(INDEX({"https://www.ecfr.gov/current/title-49/subtitle-B/chapter-I/subchapter-C"}, 1), "Title 49")';
+    const r3 = parseHyperlinkFormula(f3);
+    expect(r3.url).toBe(
+      'https://www.ecfr.gov/current/title-49/subtitle-B/chapter-I/subchapter-C'
+    );
+    expect(r3.label).toBe('Title 49');
   });
 
   it('processes workbook with formula cells and does NOT produce # links', () => {
@@ -87,5 +95,67 @@ describe('Resource Generator with Formula Links', () => {
     expect(html).not.toContain('href="#"');
     expect(html).toContain('8 CCR');
     expect(html).toContain('dir.ca.gov');
+  });
+
+  it('parses DOT HAZMAT stacked two-table sheet with merged Module banners, skips Lesson 0, and extracts all PDFs & Links per Lesson', () => {
+    const dotCsv = `DOT HAZMAT TRANSPORTATION: ADVANCED GENERAL AWARENESS TRAINING,,
+Lesson No ,Title ,Animations 
+0 ,Introduction ,How to use the course 
+  ,Module 1: Hazardous Materials Regulations ,
+1 ,Regulatory Overview ,Hazardous materials regulations – an overview 
+,,
+,DOT HAZMAT Ground Shipper Certification Training,,,,,
+,Lesson No. ,Title ,Original Lesson Source,Animations ,Resources: PDFs,Resources: Links
+,0 ,Introduction ,,How to use the course ,Should Be Ignored,https://example.com/ignored
+Module 1: Hazardous Materials Regulations ,,,,,,
+,1 ,Regulatory Overview ,DOT HAZMAT Lesson 1,Overview ,How to Use the HMR,49 CFR Hazardous Materials Regulations
+,,,,,,Title 49
+,,,,,,49 CFR § 172.101
+,,,,,,49 CFR Part 173
+,,,,,,49 CFR Part 1
+,,,,,,49 CFR Part 172 Subpart H
+,,,,,,49 CFR § 172.704
+,,,,,,How to Use the HMR (PDF)
+,2 ,Hazard Classes and Divisions ,DOT HAZMAT Lesson 2,,,49 CFR Part 173
+,,,,,,49 CFR § 173.50
+,,,,,,49 CFR § 173.54
+,,,,,,49 CFR § 173.115
+,,,,,,49 CFR § 173.120
+,,,,,,49 CFR § 173.124
+,,,,,,49 CFR § 173.127
+,,,,,,49 CFR § 173.128
+,,,,,,49 CFR § 173.132
+,,,,,,49 CFR § 173.436
+,,,,,,49 CFR § 173.433
+,,,,,,49 CFR § 173.403
+,,,,,,49 CFR § 173.136
+,,,,,,49 CFR § 173.140
+,Module 2: Hazardous Materials Table ,,,,,
+,3 ,Hazardous Materials Table – Part 1 ,DOT HAZMAT Lesson 3,,,49 CFR § 172.101`;
+
+    const wb = XLSX.read(dotCsv, { type: 'string', cellFormula: true });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const { html, count } = processSheet(ws);
+
+    expect(count).toBe(3);
+    expect(html).not.toContain('Introduction');
+    expect(html).not.toContain('Should Be Ignored');
+    expect(html).not.toContain('Hazardous materials regulations – an overview');
+    expect(html).toContain('Module 1: Hazardous Materials Regulations');
+    expect(html).toContain('Lesson 1: Regulatory Overview');
+    expect(html).toContain('Lesson 2: Hazard Classes and Divisions');
+    expect(html).toContain('Module 2: Hazardous Materials Table');
+    expect(html).toContain('Lesson 3: Hazardous Materials Table – Part 1');
+    expect(html).toContain('How to Use the HMR');
+    expect(html).toContain('fa-file-pdf text-red-600');
+    expect(html).toContain('fa-link text-blue-600');
+    expect(html).toContain(
+      'https://www.ecfr.gov/current/title-49/section-172.101'
+    );
+    expect(html).toContain('https://www.ecfr.gov/current/title-49/part-173');
+    expect(html).toContain(
+      'https://www.ecfr.gov/current/title-49/section-173.140'
+    );
+    expect(html).not.toContain('href="#"');
   });
 });

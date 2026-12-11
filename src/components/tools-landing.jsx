@@ -114,13 +114,19 @@ export function ToolsLanding({ user }) {
   const isAdmin = user?.role === 'admin';
   const hasGeneratorAccess = user?.has_generator_access || isAdmin;
 
-  const { toolSettings } = useAuth();
+  const { toolSettings, toolAdminVisibility } = useAuth();
 
-  const tools = Object.entries(toolIdToSlug).map(([id, slug]) => ({
-    id,
-    slug,
-    ...toolInfo[slug],
-  }));
+  const tools = Object.entries(toolIdToSlug)
+    .map(([id, slug]) => ({
+      id,
+      slug,
+      ...toolInfo[slug],
+    }))
+    .filter(
+      (t) =>
+        toolAdminVisibility?.[t.slug] !== false &&
+        toolAdminVisibility?.[t.id] !== false
+    );
 
   // Determine free/paid dynamically based on database SLUG
   const isToolFree = (tool) => {

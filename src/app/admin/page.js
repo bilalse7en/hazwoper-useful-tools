@@ -3,6 +3,7 @@
 import { Suspense, useState, useEffect, useMemo } from 'react';
 import Image from 'next/image';
 import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/components/auth-provider';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { DataTable } from '@/components/ui/data-table';
 import { createColumnHelper } from '@tanstack/react-table';
@@ -79,6 +80,14 @@ function AdminDashboard() {
   const [historyItems, setHistoryItems] = useState([]);
   const [blogItems, setBlogItems] = useState([]);
   const [toolSettings, setToolSettings] = useState({});
+  const { setToolAdminVisibility: setGlobalToolAdminVisibility } = useAuth();
+  const sortedToolEntries = useMemo(
+    () =>
+      Object.entries(toolInfo).sort((a, b) =>
+        a[1].name.localeCompare(b[1].name)
+      ),
+    []
+  );
   const [toolAdminVisibility, setToolAdminVisibility] = useState(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -972,6 +981,7 @@ function AdminDashboard() {
     try {
       const nextMap = { ...toolAdminVisibility, [toolId]: isVisible };
       setToolAdminVisibility(nextMap);
+      setGlobalToolAdminVisibility(nextMap);
       try {
         localStorage.setItem('admin_tool_visibility', JSON.stringify(nextMap));
       } catch (_) {}
@@ -1879,9 +1889,7 @@ function AdminDashboard() {
 
             <DataTable
               columns={toolColumns}
-              data={Object.entries(toolInfo).sort((a, b) =>
-                a[1].name.localeCompare(b[1].name)
-              )}
+              data={sortedToolEntries}
               searchKey="slug"
             />
           </div>

@@ -695,10 +695,11 @@ export function buildCourseJson(parsedData, options = {}) {
 
   // Sanitize topics and strip images / slide titles if stripImages is enabled
   const stripImages = options.stripImages !== false;
+  const preserveTailwind = options.preserveTailwind === true;
   modules.forEach((mod) => {
     (mod.lessons || []).forEach((les) => {
       (les.topics || []).forEach((top) => {
-        cleanTopicSlideContent(top, { stripImages });
+        cleanTopicSlideContent(top, { stripImages, preserveTailwind });
       });
     });
   });

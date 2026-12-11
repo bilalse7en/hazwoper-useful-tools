@@ -32,6 +32,7 @@ export function DataTable({ columns, data, searchKey }) {
     getPaginationRowModel: getPaginationRowModel(),
     onColumnFiltersChange: setColumnFilters,
     getFilteredRowModel: getFilteredRowModel(),
+    autoResetPageIndex: false,
     state: {
       columnFilters,
     },
@@ -50,9 +51,10 @@ export function DataTable({ columns, data, searchKey }) {
           <Input
             placeholder={`Filter ${searchKey}...`}
             value={table.getColumn(searchKey)?.getFilterValue() ?? ''}
-            onChange={(event) =>
-              table.getColumn(searchKey)?.setFilterValue(event.target.value)
-            }
+            onChange={(event) => {
+              table.getColumn(searchKey)?.setFilterValue(event.target.value);
+              table.setPageIndex(0);
+            }}
             className="pl-9 h-11 bg-card/40 border-border/40 focus-visible:ring-primary/40 rounded-xl"
           />
         </div>

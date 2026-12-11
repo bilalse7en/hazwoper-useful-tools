@@ -95,6 +95,7 @@ import {
   detectCalloutAndHeadingCandidates,
   applyCandidateToCourseJson,
   applyAllCandidatesToCourseJson,
+  buildLessonImagesZip,
 } from '@/lib/course-converter';
 
 export default function CourseJsonConverter() {
@@ -109,6 +110,11 @@ export default function CourseJsonConverter() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [processStep, setProcessStep] = useState('');
   const [error, setError] = useState(null);
+
+  // SCORM 1.2 Extracted Images (Lesson-wise chunks)
+  const [scormImages, setScormImages] = useState([]);
+  const [showScormImagesModal, setShowScormImagesModal] = useState(false);
+  const [showScormImagesPrompt, setShowScormImagesPrompt] = useState(false);
 
   // Enhance & Clean JSON state
   const [showEnhanceModal, setShowEnhanceModal] = useState(false);
@@ -160,6 +166,7 @@ export default function CourseJsonConverter() {
   const fileInputRef = useRef(null);
   const folderInputRef = useRef(null);
   const jsonFileInputRef = useRef(null);
+  const scormInputRef = useRef(null);
   const lessonAddInputRef = useRef(null);
   const finalExamUploadInputRef = useRef(null);
 
@@ -498,11 +505,16 @@ export default function CourseJsonConverter() {
 
       const arrayBuffer = await selectedFile.arrayBuffer();
       const isPdf = /\.pdf$/i.test(selectedFile.name);
+      const isScorm = /\.zip$/i.test(selectedFile.name);
 
       let pdfjsLib = null;
       if (isPdf) {
         setProcessStep('Initializing PDF parser...');
         pdfjsLib = await loadPdfJs();
+      } else if (isScorm) {
+        setProcessStep(
+          'Extracting SCORM 1.2 package (imsmanifest.xml & lessons)...'
+        );
       }
 
       setProcessStep('Extracting structure and headings...');
@@ -512,7 +524,8 @@ export default function CourseJsonConverter() {
         fileName: selectedFile.name,
         mode: targetMode,
         pdfjsLib,
-        stripImages: !includeImages,
+        stripImages: isScorm ? false : !includeImages,
+        preserveTailwind: isScorm ? true : false,
         includeQuizzes,
         overrides: {
           course_title: courseTitleOverride || undefined,
@@ -524,9 +537,17 @@ export default function CourseJsonConverter() {
       setProcessStep('Sanitizing HTML & isolating assessments...');
       const res = await convertDocumentToCourseJson(arrayBuffer, options);
 
+      const scormImgs = isScorm ? res.extractedImages || [] : [];
+      if (isScorm) {
+        setIncludeImages(true);
+      }
       setCourseJson(res.courseJson);
       setValidation(res.validation);
       setParsedData(res.parsedData);
+      setScormImages(scormImgs);
+      if (scormImgs.length > 0) {
+        setShowScormImagesPrompt(true);
+      }
 
       if (!courseTitleOverride && res.courseJson.course_title) {
         setCourseTitleOverride(res.courseJson.course_title);
@@ -1070,7 +1091,72 @@ export default function CourseJsonConverter() {
     setCourseTitleOverride('');
     setModuleTitleOverride('');
     setLessonTitleOverride('');
+    setScormImages([]);
   };
+
+  // Download all SCORM images in <Course Name>/<Lesson Folder>/<Slide Title>.<ext> (.zip)
+  const handleDownloadAllScormImages = async () => {
+    if (!scormImages || scormImages.length === 0) return;
+    const zipBytes = await buildLessonImagesZip(scormImages, {
+      courseTitle: courseJson?.course_title,
+    });
+    const blob = new Blob([zipBytes], { type: 'application/zip' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const baseName = (courseJson?.course_title || 'SCORM_Course')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    a.download = `${baseName}_Lesson_Images.zip`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Download a single lesson chunk of SCORM images (.zip)
+  const handleDownloadLessonScormImages = async (lessonId, lessonTitle) => {
+    if (!scormImages || scormImages.length === 0) return;
+    const zipBytes = await buildLessonImagesZip(scormImages, { lessonId });
+    const blob = new Blob([zipBytes], { type: 'application/zip' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const safeLesson = (lessonTitle || lessonId)
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    a.download = `${safeLesson}_Images.zip`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Download a single SCORM slide image named after its slide title
+  const handleDownloadSingleScormImage = (img) => {
+    if (!img?.data) return;
+    const blob = new Blob([img.data], { type: img.mimeType || 'image/jpeg' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = img.fileName || 'slide_image.jpg';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Group SCORM images by lesson for chunked download UI
+  const scormImagesByLesson = useMemo(() => {
+    const map = new Map();
+    for (const img of scormImages) {
+      const key = img.lessonId || 'lesson';
+      if (!map.has(key)) {
+        map.set(key, {
+          lessonId: key,
+          lessonTitle: img.lessonTitle || key,
+          moduleTitle: img.moduleTitle || '',
+          images: [],
+        });
+      }
+      map.get(key).images.push(img);
+    }
+    return Array.from(map.values());
+  }, [scormImages]);
 
   // All topics flat list for easy preview navigation
   const allTopics = useMemo(() => {
@@ -1336,21 +1422,34 @@ export default function CourseJsonConverter() {
     return 0;
   }, [activeTopic, courseJson]);
 
+  // Create temporary blob URLs for SCORM extracted images so the live preview renders them cleanly
+  const [scormImagePreviewMap, setScormImagePreviewMap] = useState({});
+  useEffect(() => {
+    if (!scormImages || scormImages.length === 0) {
+      setScormImagePreviewMap({});
+      return;
+    }
+    const map = {};
+    const urls = [];
+    for (const img of scormImages) {
+      if (img?.data && img?.fileName) {
+        const blobUrl = URL.createObjectURL(
+          new Blob([img.data], { type: img.mimeType || 'image/jpeg' })
+        );
+        map[img.fileName] = blobUrl;
+        urls.push(blobUrl);
+      }
+    }
+    setScormImagePreviewMap(map);
+    return () => {
+      urls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [scormImages]);
+
   // Dynamically compute HTML based on image toggle switch
   const displayedTopicHtml = useMemo(() => {
     if (!activeTopic) return '<p>No content</p>';
-    const baseHtml = activeTopic.leftDiv?.editorHtml || '<p>No content</p>';
-    const hasTailwind =
-      baseHtml.includes('bg-[') ||
-      baseHtml.includes('text-[') ||
-      baseHtml.includes('grid') ||
-      baseHtml.includes('flex') ||
-      baseHtml.includes('rounded-') ||
-      baseHtml.includes('bg-') ||
-      baseHtml.includes('#EEF1F4') ||
-      baseHtml.includes('#E8761C') ||
-      baseHtml.includes('pptx-') ||
-      baseHtml.includes('style=');
+    let baseHtml = activeTopic.leftDiv?.editorHtml || '<p>No content</p>';
 
     if (!includeImages) {
       return wrapInLmsContainer(baseHtml, {
@@ -1358,8 +1457,20 @@ export default function CourseJsonConverter() {
         preserveTailwind: false,
       });
     }
+
+    // Resolve relative SCORM image filenames to live blob URLs for preview rendering
+    if (scormImagePreviewMap && Object.keys(scormImagePreviewMap).length > 0) {
+      baseHtml = baseHtml.replace(
+        /(<img[^>]+src=["'])([^"']+)(["'])/gi,
+        (full, prefix, src, quote) => {
+          const resolved = scormImagePreviewMap[src];
+          return resolved ? `${prefix}${resolved}${quote}` : full;
+        }
+      );
+    }
+
     return baseHtml;
-  }, [activeTopic, includeImages]);
+  }, [activeTopic, includeImages, scormImagePreviewMap]);
 
   // Keep topic editor fields synchronized when activeTopic changes
   useEffect(() => {
@@ -1791,8 +1902,8 @@ export default function CourseJsonConverter() {
   const handleSmartFileUpload = async (selectedFile) => {
     if (!selectedFile) return;
 
-    // Direct JSON and PPT upload always loads via handleSingleFileUpload
-    if (/\.(json|pptx|ppt)$/i.test(selectedFile.name)) {
+    // Direct JSON, PPT, and SCORM (.zip) upload always loads via handleSingleFileUpload
+    if (/\.(json|pptx|ppt|zip)$/i.test(selectedFile.name)) {
       return handleSingleFileUpload(selectedFile);
     }
 
@@ -2210,7 +2321,7 @@ export default function CourseJsonConverter() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".docx,.doc,.pdf,.json,.pptx,.ppt"
+        accept=".docx,.doc,.pdf,.json,.pptx,.ppt,.zip"
         multiple
         className="hidden"
         onChange={(e) => {
@@ -2221,6 +2332,19 @@ export default function CourseJsonConverter() {
           } else {
             handleSmartFileUpload(files[0]);
           }
+        }}
+      />
+      <input
+        ref={scormInputRef}
+        type="file"
+        accept=".zip,application/zip,application/x-zip-compressed"
+        className="hidden"
+        onChange={(e) => {
+          const files = e.target.files;
+          if (files && files[0]) {
+            handleSingleFileUpload(files[0]);
+          }
+          e.target.value = '';
         }}
       />
       <input
@@ -2441,6 +2565,18 @@ export default function CourseJsonConverter() {
 
           {courseJson && (
             <>
+              {scormImages.length > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowScormImagesModal(true)}
+                  className="gap-1.5 text-xs font-semibold border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100"
+                  title="Download extracted SCORM slide images organized in lesson-wise folders"
+                >
+                  <FolderOpen className="h-4 w-4 text-amber-600" />
+                  Lesson Images ({scormImages.length})
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"
@@ -2589,8 +2725,8 @@ export default function CourseJsonConverter() {
             </div>
           </div>
 
-          {/* 3 Modern Action Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          {/* 4 Modern Action Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
             {/* Card 1: Course Folder */}
             <Card
               onClick={() => folderInputRef.current?.click()}
@@ -2659,7 +2795,41 @@ export default function CourseJsonConverter() {
               </CardContent>
             </Card>
 
-            {/* Card 3: Enhance & Clean Course JSON */}
+            {/* Card 3: SCORM 1.2 Package (.zip) */}
+            <Card
+              onClick={() => scormInputRef.current?.click()}
+              className="border-slate-200 dark:border-slate-800 hover:border-amber-500 hover:ring-2 hover:ring-amber-500/20 cursor-pointer transition-all shadow-2xs group relative overflow-hidden"
+            >
+              <CardContent className="p-6 flex flex-col justify-between h-full space-y-4">
+                <div className="space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-950 text-amber-600 dark:text-amber-400 flex items-center justify-center group-hover:scale-105 transition-transform">
+                    <Layers className="h-6 w-6" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-1.5">
+                      SCORM 1.2 Package (.zip)
+                      <ChevronRight className="h-4 w-4 text-amber-500 group-hover:translate-x-1 transition-transform" />
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                      Upload a SCORM 1.2 .zip package (imsmanifest.xml).
+                      Converts modules, lessons, topics, and quizzes into your
+                      LMS Course JSON with live preview.
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full text-xs font-semibold border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 group-hover:bg-amber-600 group-hover:text-white transition-colors"
+                >
+                  <Upload className="h-4 w-4 mr-1.5" />
+                  Select SCORM (.zip)
+                </Button>
+              </CardContent>
+            </Card>
+
+            {/* Card 4: Enhance & Clean Course JSON */}
             <Card
               onClick={() => setShowEnhanceModal(true)}
               className="border-slate-200 dark:border-slate-800 hover:border-purple-500 hover:ring-2 hover:ring-purple-500/20 cursor-pointer transition-all shadow-2xs group relative overflow-hidden"
@@ -2743,16 +2913,16 @@ export default function CourseJsonConverter() {
               </div>
               <div>
                 <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                  Drag and drop your Course Folder, PowerPoint (.pptx), Word
-                  (.docx), PDF, or JSON here
+                  Drag and drop your Course Folder, SCORM 1.2 (.zip), PowerPoint
+                  (.pptx), Word (.docx), PDF, or JSON here
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Supports PowerPoint presentations with responsive Tailwind
-                  layouts, folder drops for batch conversion, Word docs, and LMS
-                  JSON files.
+                  Supports SCORM 1.2 ZIP packages, PowerPoint presentations,
+                  folder drops for batch conversion, Word docs, and LMS JSON
+                  files.
                 </p>
               </div>
-              <div className="inline-flex items-center gap-2 pt-1">
+              <div className="inline-flex flex-wrap items-center justify-center gap-2 pt-1">
                 <Button
                   type="button"
                   size="sm"
@@ -2764,6 +2934,19 @@ export default function CourseJsonConverter() {
                 >
                   <Folder className="h-3.5 w-3.5" />
                   Upload Course Folder
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    scormInputRef.current?.click();
+                  }}
+                  className="h-8 text-xs font-semibold gap-1.5 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  Upload SCORM (.zip)
                 </Button>
                 <Button
                   type="button"
@@ -5923,6 +6106,156 @@ export default function CourseJsonConverter() {
                 Apply All ({headingReviewCandidates.length})
               </Button>
             )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* SCORM Lesson-Wise Images Download Modal */}
+      <Dialog
+        open={showScormImagesModal}
+        onOpenChange={setShowScormImagesModal}
+      >
+        <DialogContent className="max-w-3xl max-h-[85vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FolderOpen className="h-5 w-5 text-amber-600" />
+              SCORM Slide Images (Lesson-Wise Folders)
+            </DialogTitle>
+            <DialogDescription>
+              Each image is named after its slide title and grouped into
+              lesson-wise folders. Download all lessons at once or download
+              individual lesson chunks.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex items-center justify-between gap-3 py-2 border-b border-slate-100 dark:border-slate-800">
+            <span className="text-xs text-slate-500 font-medium">
+              {scormImages.length} image(s) across {scormImagesByLesson.length}{' '}
+              lesson(s)
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleDownloadAllScormImages}
+              className="gap-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Download All Lesson Folders (.zip)
+            </Button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto space-y-4 py-2 pr-1">
+            {scormImagesByLesson.map((group) => (
+              <div
+                key={group.lessonId}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5 bg-slate-50/60 dark:bg-slate-900/40"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">
+                      {group.lessonTitle}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {group.images.length} slide image(s)
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      handleDownloadLessonScormImages(
+                        group.lessonId,
+                        group.lessonTitle
+                      )
+                    }
+                    className="gap-1.5 text-xs font-semibold"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download Lesson Chunk (.zip)
+                  </Button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {group.images.map((img, idx) => (
+                    <div
+                      key={`${img.topicId}_${idx}`}
+                      className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800"
+                    >
+                      <span className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+                        {img.fileName}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleDownloadSingleScormImage(img)}
+                        className="h-7 px-2 text-xs text-blue-600 hover:text-blue-700 shrink-0"
+                        title={`Download ${img.fileName}`}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Auto-Prompt when SCORM Package contains Images */}
+      <Dialog
+        open={showScormImagesPrompt}
+        onOpenChange={setShowScormImagesPrompt}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FolderOpen className="h-5 w-5 text-amber-600" />
+              Download Topic-Wise Images?
+            </DialogTitle>
+            <DialogDescription>
+              Found <strong>{scormImages.length}</strong> slide image(s) across{' '}
+              <strong>{scormImagesByLesson.length}</strong> lesson(s) in this
+              SCORM package. Download them organized inside a{' '}
+              <strong>{courseJson?.course_title || 'Course Name'}</strong>{' '}
+              folder with lesson-wise subfolders and slide-title filenames?
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex flex-col gap-2 pt-2">
+            <Button
+              type="button"
+              onClick={async () => {
+                setShowScormImagesPrompt(false);
+                await handleDownloadAllScormImages();
+              }}
+              className="w-full gap-2 bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+            >
+              <Download className="h-4 w-4" />
+              Yes, Download All Images (.zip)
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setShowScormImagesPrompt(false);
+                setShowScormImagesModal(true);
+              }}
+              className="w-full gap-2 font-semibold"
+            >
+              <FolderOpen className="h-4 w-4" />
+              Choose Lesson Chunks / Single Images
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setShowScormImagesPrompt(false)}
+              className="w-full text-slate-500"
+            >
+              Skip for Now
+            </Button>
           </div>
         </DialogContent>
       </Dialog>
