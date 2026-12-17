@@ -11,6 +11,8 @@ import {
   segmentLessonWiseHtml,
   buildCourseJson,
   validateCourseJson,
+  enhanceAndCleanCourseJson,
+  normalizeQuizQuestion,
 } from '../src/lib/course-converter/index.js';
 
 describe('Final Exam & Course Management Engine', () => {
@@ -498,5 +500,126 @@ Explanation: Lesson 5 explains that the form identifies the organization by NPI 
       '0.77 m (2.53 ft)',
       '3.05 m (10 ft)',
     ]);
+  });
+
+  it('preserves pre-checked correct answers when answer is an array [{title, correct}] and options have is_correct', () => {
+    const rawCourse = {
+      course_id: 'c9830ff9-35e6-5bbd-980e-18b1f61f617b',
+      course_title: 'Server Room Ergonomics and Manual Handling Training',
+      modules: [
+        {
+          module_id: 'mod_1',
+          module_title: 'Server Room Ergonomics and Manual Handling Training',
+          lessons: [
+            {
+              lesson_id: 'les_1',
+              lesson_title: 'Safe Lifting Technique',
+              has_assessment_after: true,
+              knowledge_check: [
+                {
+                  title:
+                    'Two technicians are lifting a server, what is the best practice?',
+                  answer: [
+                    { title: 'Lift independently', correct: 0 },
+                    { title: 'Use a team lift leader', correct: 1 },
+                    { title: 'Twist at the waist', correct: 0 },
+                  ],
+                  question_number: 1,
+                  question_type: 'knowledge_check',
+                  question_text:
+                    'Two technicians are lifting a server, what is the best practice?',
+                  options: [
+                    { option_text: 'Lift independently', is_correct: false },
+                    { option_text: 'Use a team lift leader', is_correct: true },
+                    { option_text: 'Twist at the waist', is_correct: false },
+                  ],
+                  explanation: 'Use a single lift leader.',
+                },
+              ],
+              topics: [
+                {
+                  id: 'top_1',
+                  name: 'Safe Lifting',
+                  leftDiv: {
+                    editor: '<p>Safe lifting content.</p>',
+                    editorHtml: '<p>Safe lifting content.</p>',
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      final_exam: {
+        total_questions: 1,
+        questions: [
+          {
+            title: 'What should a technician do before lifting a server?',
+            answer: [
+              { title: 'Test-lift one corner', correct: 0 },
+              { title: 'Begin immediately', correct: 0 },
+              {
+                title:
+                  'Check weight, condition, and confirm the route is clear',
+                correct: 1,
+              },
+              { title: 'Remove blanking panels', correct: 0 },
+            ],
+            question_number: 1,
+            question_type: 'final_exam',
+            question_text:
+              'What should a technician do before lifting a server?',
+            options: [
+              { option_text: 'Test-lift one corner', is_correct: false },
+              { option_text: 'Begin immediately', is_correct: false },
+              {
+                option_text:
+                  'Check weight, condition, and confirm the route is clear',
+                is_correct: true,
+              },
+              { option_text: 'Remove blanking panels', is_correct: false },
+            ],
+            explanation: 'Always assess weight and route first.',
+          },
+        ],
+      },
+    };
+
+    const { courseJson, validation } = enhanceAndCleanCourseJson(rawCourse);
+
+    const kcQ = courseJson.modules[0].lessons[0].knowledge_check[0];
+    expect(kcQ.correct_answer).toBe('B');
+    expect(kcQ.options.map((o) => o.is_correct)).toEqual([false, true, false]);
+    expect(kcQ.answer.map((a) => a.correct)).toEqual([0, 1, 0]);
+
+    const feQ = courseJson.final_exam.questions[0];
+    expect(feQ.correct_answer).toBe('C');
+    expect(feQ.options.map((o) => o.is_correct)).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
+    expect(feQ.answer.map((a) => a.correct)).toEqual([0, 0, 1, 0]);
+
+    const check9 = validation.checks.find(
+      (c) => c.id === 'CHECK_9_QUIZ_COMPLETENESS'
+    );
+    const check10 = validation.checks.find(
+      (c) => c.id === 'CHECK_10_FINAL_EXAM'
+    );
+    expect(check9?.passed).toBe(true);
+    expect(check10?.passed).toBe(true);
+
+    // Also works when only answer array is provided without options
+    const onlyAnswerArray = normalizeQuizQuestion({
+      title: 'Only answer array?',
+      answer: [
+        { title: 'Wrong', correct: 0 },
+        { title: 'Right', correct: 1 },
+      ],
+    });
+    expect(onlyAnswerArray.correct_answer).toBe('B');
+    expect(onlyAnswerArray.options[1].is_correct).toBe(true);
   });
 });

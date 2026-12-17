@@ -485,6 +485,12 @@ export function updateQuestionInCourse(
     if (updates.options !== undefined) {
       q.options = updates.options;
     }
+    if (Array.isArray(q.answer) && Array.isArray(q.options)) {
+      q.answer = q.options.map((opt) => ({
+        title: opt.option_text || opt.label || opt.title || '',
+        correct: opt.is_correct ? 1 : 0,
+      }));
+    }
     if (updates.explanation !== undefined) {
       q.explanation = updates.explanation;
     }

@@ -151,7 +151,13 @@ export function normalizeQuizQuestion(q, fallbackId = 'q1') {
     questionStem = hasClosingP ? `${strippedStem}</p>` : strippedStem;
   }
 
-  let rawOptions = Array.isArray(q.options) ? q.options : [];
+  let rawOptions =
+    Array.isArray(q.options) && q.options.length > 0
+      ? q.options
+      : Array.isArray(q.answer)
+        ? q.answer
+        : [];
+  const rawStringAnswer = typeof q.answer === 'string' ? q.answer : '';
   let detectedCorrect = '';
 
   const normalizedOptions = rawOptions.map((opt, idx) => {
@@ -176,12 +182,15 @@ export function normalizeQuizQuestion(q, fallbackId = 'q1') {
       isCorrect = Boolean(
         opt.is_correct === true ||
         opt.isCorrect === true ||
+        opt.correct === 1 ||
+        opt.correct === true ||
+        opt.correct === '1' ||
         (attachedQuestionAnswer && attachedQuestionAnswer === letter) ||
         (q.correct_answer &&
           q.correct_answer.toString().trim().toUpperCase() === letter) ||
         (q.correctAnswer &&
           q.correctAnswer.toString().trim().toUpperCase() === letter) ||
-        (q.answer && q.answer.toString().trim().toUpperCase() === letter)
+        (rawStringAnswer && rawStringAnswer.trim().toUpperCase() === letter)
       );
     }
 
@@ -197,12 +206,29 @@ export function normalizeQuizQuestion(q, fallbackId = 'q1') {
     };
   });
 
-  // Determine correct answer
+  // Also check q.answer array for correctness if q.options lacked is_correct flags
+  if (!detectedCorrect && Array.isArray(q.answer)) {
+    const ansIdx = q.answer.findIndex(
+      (a) =>
+        a &&
+        typeof a === 'object' &&
+        (a.correct === 1 ||
+          a.correct === true ||
+          a.correct === '1' ||
+          a.is_correct === true ||
+          a.isCorrect === true)
+    );
+    if (ansIdx >= 0 && normalizedOptions[ansIdx]) {
+      detectedCorrect = normalizedOptions[ansIdx].value;
+    }
+  }
+
+  // Determine correct answer (never coerce an array q.answer to string)
   let correctAnswer = (
     attachedQuestionAnswer ||
-    q.correct_answer ||
-    q.correctAnswer ||
-    q.answer ||
+    (typeof q.correct_answer === 'string' ? q.correct_answer : '') ||
+    (typeof q.correctAnswer === 'string' ? q.correctAnswer : '') ||
+    rawStringAnswer ||
     detectedCorrect ||
     (normalizedOptions[0] ? normalizedOptions[0].value : 'A')
   )
@@ -223,8 +249,16 @@ export function normalizeQuizQuestion(q, fallbackId = 'q1') {
     ''
   ).trim();
 
+  const syncedAnswerArray = Array.isArray(q.answer)
+    ? normalizedOptions.map((opt) => ({
+        title: opt.option_text,
+        correct: opt.is_correct ? 1 : 0,
+      }))
+    : q.answer;
+
   return {
     ...q,
+    ...(Array.isArray(q.answer) ? { answer: syncedAnswerArray } : {}),
     question_id: q.question_id || q.id || fallbackId,
     question: questionStem,
     question_text: questionStem,

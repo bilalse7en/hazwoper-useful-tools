@@ -285,11 +285,19 @@ export function validateCourseJson(courseJson) {
     (m.lessons || []).forEach((l, lIdx) => {
       (l.knowledge_check || []).forEach((q, qIdx) => {
         totalKcQuestions += 1;
-        const stem = (q.question || q.question_text || '').trim();
-        const opts = Array.isArray(q.options) ? q.options : [];
+        const stem = (q.question || q.question_text || q.title || '').trim();
+        const opts =
+          Array.isArray(q.options) && q.options.length > 0
+            ? q.options
+            : Array.isArray(q.answer)
+              ? q.answer
+              : [];
         const ans = (
-          q.correct_answer ||
-          opts.find((o) => o.is_correct === true)?.value ||
+          (typeof q.correct_answer === 'string' ? q.correct_answer : '') ||
+          opts.find(
+            (o) =>
+              o.is_correct === true || o.correct === 1 || o.correct === true
+          )?.value ||
           ''
         )
           .toString()
@@ -298,14 +306,11 @@ export function validateCourseJson(courseJson) {
         const hasMatchingAnswer = opts.some(
           (o) =>
             (o.value && o.value.toString().trim().toUpperCase() === ans) ||
-            o.is_correct === true
+            o.is_correct === true ||
+            o.correct === 1 ||
+            o.correct === true
         );
-        if (
-          !stem ||
-          opts.length < 2 ||
-          (!ans && !opts.some((o) => o.is_correct)) ||
-          !hasMatchingAnswer
-        ) {
+        if (!stem || opts.length < 2 || !hasMatchingAnswer) {
           invalidKcQuestions += 1;
           const reason = !stem
             ? 'Missing question text'
@@ -361,16 +366,48 @@ export function validateCourseJson(courseJson) {
         title: 'Comprehensive Final Exam',
       };
     }
-    const qCount = fe.questions?.length || (Array.isArray(fe) ? fe.length : 0);
-    if (
-      qCount === 0 ||
-      (!fe.id && !Array.isArray(courseJson.final_exam)) ||
-      (!fe.title && !Array.isArray(courseJson.final_exam))
-    ) {
+    const feQuestions = Array.isArray(fe.questions)
+      ? fe.questions
+      : Array.isArray(fe.items)
+        ? fe.items
+        : [];
+    const qCount = feQuestions.length;
+    const invalidExamQuestions = feQuestions.filter((q) => {
+      const stem = (q.question || q.question_text || q.title || '').trim();
+      const opts =
+        Array.isArray(q.options) && q.options.length > 0
+          ? q.options
+          : Array.isArray(q.answer)
+            ? q.answer
+            : [];
+      const ans = (
+        (typeof q.correct_answer === 'string' ? q.correct_answer : '') ||
+        opts.find(
+          (o) => o.is_correct === true || o.correct === 1 || o.correct === true
+        )?.value ||
+        ''
+      )
+        .toString()
+        .trim()
+        .toUpperCase();
+      const hasMatchingAnswer = opts.some(
+        (o) =>
+          (o.value && o.value.toString().trim().toUpperCase() === ans) ||
+          o.is_correct === true ||
+          o.correct === 1 ||
+          o.correct === true
+      );
+      return !stem || opts.length < 2 || !hasMatchingAnswer;
+    }).length;
+
+    if (qCount === 0) {
       passedExam = false;
-      examMsg = 'Final exam object is missing ID, title, or questions.';
+      examMsg = 'Final exam object has no questions.';
+    } else if (invalidExamQuestions > 0) {
+      passedExam = false;
+      examMsg = `Final exam has ${invalidExamQuestions} question(s) missing stems, options, or a valid correct answer.`;
     } else {
-      examMsg = `Final exam verified with ${qCount} questions, passing score ${fe.passingScore || 80}%, and time limit ${fe.timeLimit || 1800}s.`;
+      examMsg = `Final exam verified with ${qCount} questions, passing score ${fe.passingScore || 80}%, and time limit ${fe.timeLimit || Math.max(1800, qCount * 120)}s.`;
     }
   }
   addCheck(
