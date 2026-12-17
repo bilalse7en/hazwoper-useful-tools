@@ -142,6 +142,9 @@ export default function CourseJsonConverter() {
   const [selectedTopicIndex, setSelectedTopicIndex] = useState(0);
   const [selectedModuleFilter, setSelectedModuleFilter] = useState('all');
   const [copied, setCopied] = useState(false);
+  const [highlightedValidationIssue, setHighlightedValidationIssue] =
+    useState(null);
+  const slideCardRef = useRef(null);
 
   // Topic editing state
   const [isEditingTopic, setIsEditingTopic] = useState(false);
@@ -1408,6 +1411,52 @@ export default function CourseJsonConverter() {
           d.lessonId === activeTopic.lessonId)
     );
   }, [validation?.duplicateSlideAlerts, activeTopic]);
+
+  const activeTopicValidationIssues = useMemo(() => {
+    if (!validation?.checks || !activeTopic) return [];
+    const issues = [];
+    validation.checks.forEach((chk) => {
+      if (chk.passed || !Array.isArray(chk.affectedItems)) return;
+      chk.affectedItems.forEach((item) => {
+        if (item.type === 'topic' && item.topicId === activeTopic.id) {
+          issues.push({
+            checkId: chk.id,
+            checkName: chk.name,
+            level: chk.level,
+            label: item.label,
+            guide: chk.guide || '',
+            quickFix: item.quickFix || null,
+          });
+        }
+      });
+    });
+    return issues;
+  }, [validation?.checks, activeTopic]);
+
+  const handleGoToValidationSlide = (item, check) => {
+    if (!item?.topicId) return;
+    const targetIdx = allTopics.findIndex((t) => t.id === item.topicId);
+    setSelectedModuleFilter('all');
+    if (targetIdx >= 0) {
+      setSelectedTopicIndex(targetIdx);
+    }
+    setIsEditingTopic(false);
+    setHighlightedValidationIssue({
+      topicId: item.topicId,
+      checkId: check.id,
+      checkName: check.name,
+      label: item.label,
+      guide: check.guide || '',
+      quickFix: item.quickFix || null,
+    });
+    setActiveTab('hierarchy');
+    requestAnimationFrame(() => {
+      slideCardRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    });
+  };
 
   // Compute quiz question count for active lesson in topic inspector
   const currentLessonQuizCount = useMemo(() => {
@@ -3956,7 +4005,14 @@ export default function CourseJsonConverter() {
                 </div>
 
                 {/* Topic Content Card (Full Width 1 Column) */}
-                <div className="w-full border rounded-xl p-5 bg-white dark:bg-slate-950 min-h-[450px] space-y-4 shadow-2xs">
+                <div
+                  ref={slideCardRef}
+                  className={cn(
+                    'w-full border rounded-xl p-5 bg-white dark:bg-slate-950 min-h-[450px] space-y-4 shadow-2xs transition-all',
+                    highlightedValidationIssue?.topicId === activeTopic?.id &&
+                      'ring-2 ring-amber-500 border-amber-400 dark:border-amber-500 shadow-lg bg-amber-50/10 dark:bg-amber-950/10'
+                  )}
+                >
                   {activeTopic ? (
                     <div>
                       <div className="border-b pb-3 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -3965,9 +4021,32 @@ export default function CourseJsonConverter() {
                             {activeTopic.moduleTitle} →{' '}
                             {activeTopic.lessonTitle}
                           </span>
-                          <h3 className="text-base font-bold text-slate-900 dark:text-white mt-0.5">
-                            {activeTopic.name}
-                          </h3>
+                          <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                              {activeTopic.name}
+                            </h3>
+                            {activeTopicValidationIssues.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const firstIssue =
+                                    activeTopicValidationIssues[0];
+                                  setHighlightedValidationIssue({
+                                    topicId: activeTopic.id,
+                                    ...firstIssue,
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-700 hover:bg-amber-200 transition-colors"
+                                title="Click to highlight validation issue on this slide"
+                              >
+                                <AlertTriangle className="h-3 w-3" />
+                                {activeTopicValidationIssues.length}{' '}
+                                {activeTopicValidationIssues.length === 1
+                                  ? 'Issue'
+                                  : 'Issues'}
+                              </button>
+                            )}
+                          </div>
                         </div>
                         <div className="flex items-center gap-2 flex-wrap">
                           {/* Add Slide Button */}
@@ -4045,6 +4124,96 @@ export default function CourseJsonConverter() {
                           </Badge>
                         </div>
                       </div>
+
+                      {/* Highlighted Validation Issue Banner on Slide */}
+                      {highlightedValidationIssue?.topicId ===
+                        activeTopic?.id && (
+                        <div className="p-3.5 bg-amber-50 dark:bg-amber-950/40 border-2 border-amber-400 dark:border-amber-600 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950 dark:text-amber-100 mb-4 shadow-sm animate-in fade-in">
+                          <div className="flex items-start gap-2.5">
+                            <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                            <div className="space-y-1">
+                              <div className="font-bold flex items-center gap-2 flex-wrap">
+                                <span>
+                                  Validation Issue:{' '}
+                                  {highlightedValidationIssue.checkName}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-amber-200/80 dark:bg-amber-900 text-[10px] font-mono">
+                                  {highlightedValidationIssue.checkId}
+                                </span>
+                              </div>
+                              <div className="text-[11px] font-medium text-amber-900 dark:text-amber-200">
+                                {highlightedValidationIssue.label}
+                              </div>
+                              {highlightedValidationIssue.guide && (
+                                <div className="text-[11px] text-amber-800 dark:text-amber-300">
+                                  <strong>How to fix: </strong>
+                                  {highlightedValidationIssue.guide}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                            {highlightedValidationIssue.quickFix ===
+                              'purge_classes' && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => {
+                                  handlePurgeActiveTopicClasses();
+                                  setHighlightedValidationIssue(null);
+                                }}
+                                className="h-7 text-xs bg-rose-600 hover:bg-rose-700 text-white font-semibold"
+                              >
+                                <Eraser className="h-3 w-3 mr-1" />
+                                Clean Slide Classes
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setIsEditingTopic(true);
+                                setEditedTopicName(activeTopic.name || '');
+                                setEditedTopicHtml(
+                                  activeTopic.leftDiv?.editorHtml || ''
+                                );
+                              }}
+                              className="h-7 text-xs border-amber-400 text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-900/50 font-semibold"
+                            >
+                              <Edit3 className="h-3 w-3 mr-1" />
+                              Edit Slide
+                            </Button>
+                            {highlightedValidationIssue.checkId ===
+                              'CHECK_6_TOPIC_CONTENT' && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => {
+                                  handleDeleteTopic(selectedTopicIndex);
+                                  setHighlightedValidationIssue(null);
+                                }}
+                                className="h-7 text-xs bg-red-600 hover:bg-red-700 text-white font-semibold"
+                              >
+                                <Trash2 className="h-3 w-3 mr-1" />
+                                Delete Empty Slide
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                setHighlightedValidationIssue(null)
+                              }
+                              className="h-7 px-2 text-xs text-amber-800 dark:text-amber-300 hover:bg-amber-200/60"
+                              title="Dismiss highlight"
+                            >
+                              Dismiss
+                            </Button>
+                          </div>
+                        </div>
+                      )}
 
                       {/* Duplicate Slide Warning Banner */}
                       {isCurrentTopicDuplicate && (
@@ -4948,7 +5117,17 @@ export default function CourseJsonConverter() {
                             {check.affectedItems.map((item, idx) => (
                               <div
                                 key={`${check.id}_item_${idx}`}
-                                className="flex items-center justify-between gap-2 p-2 rounded-md bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 flex-wrap"
+                                onClick={() => {
+                                  if (item.type === 'topic' && item.topicId) {
+                                    handleGoToValidationSlide(item, check);
+                                  }
+                                }}
+                                className={cn(
+                                  'flex items-center justify-between gap-2 p-2 rounded-md bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 flex-wrap',
+                                  item.type === 'topic' &&
+                                    item.topicId &&
+                                    'cursor-pointer hover:border-amber-400 hover:bg-amber-50/50 dark:hover:bg-amber-950/20 transition-colors'
+                                )}
                               >
                                 <span className="text-[11px] font-medium text-slate-800 dark:text-slate-200 truncate max-w-md">
                                   {item.label}
@@ -4960,21 +5139,9 @@ export default function CourseJsonConverter() {
                                       size="sm"
                                       variant="outline"
                                       className="h-6 px-2 text-[10px] font-semibold"
-                                      onClick={() => {
-                                        const flatTops = (
-                                          courseJson.modules || []
-                                        ).flatMap((m) =>
-                                          (m.lessons || []).flatMap(
-                                            (l) => l.topics || []
-                                          )
-                                        );
-                                        const targetIdx = flatTops.findIndex(
-                                          (t) => t.id === item.topicId
-                                        );
-                                        if (targetIdx >= 0) {
-                                          setSelectedTopicIndex(targetIdx);
-                                        }
-                                        setActiveTab('hierarchy');
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleGoToValidationSlide(item, check);
                                       }}
                                     >
                                       Go to Slide
